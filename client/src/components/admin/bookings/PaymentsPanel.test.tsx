@@ -129,6 +129,102 @@ describe("PaymentsPanel", () => {
     expect(screen.getByText("Part paid")).toBeInTheDocument();
   });
 
+  it("requests an M-Pesa STK push and settles the simulated callback", async () => {
+    const checkoutRequestId = "ws_CO_test_123";
+    const settledPayment: PaymentRow = {
+      ...payment,
+      id: "payment-mpesa-1",
+      amount: "500.00",
+      providerRef: "SIM1234567890",
+      mpesaReceiptNumber: "SIM1234567890",
+      payerPhone: "0711000001",
+      checkoutRequestId,
+      merchantRequestId: "merchant-test-1",
+      resultCode: 0,
+      resultDesc: "The service request is processed successfully.",
+    };
+    const settledSummary: BookingPaymentSummary = {
+      ...summary,
+      paidAmount: "500.00",
+      amountDue: "700.00",
+      paymentStatus: "PARTIALLY_PAID",
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith("/payments/mpesa/stkpush")) {
+        return jsonResponse(200, {
+          data: {
+            MerchantRequestID: "merchant-test-1",
+            CheckoutRequestID: checkoutRequestId,
+            ResponseCode: "0",
+            ResponseDescription: "Success. Request accepted for processing",
+            CustomerMessage: "Success. Request accepted for processing",
+          },
+        });
+      }
+      if (path.endsWith("/payments/mpesa/simulate")) {
+        return jsonResponse(200, {
+          data: { duplicate: false, payment: settledPayment, booking: settledSummary },
+        });
+      }
+      if (init?.method === "POST") {
+        return jsonResponse(201, { data: { payment: settledPayment, booking: settledSummary } });
+      }
+      return jsonResponse(200, {
+        data: [],
+        meta: {
+          total: 0,
+          paidTotal: "0.00",
+          refundedTotal: "0.00",
+          booking: {
+            ...summary,
+            paidAmount: "0.00",
+            amountDue: "1200.00",
+            paymentStatus: "UNPAID",
+          },
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    renderWithClient(<PaymentsPanel booking={booking} />);
+    await screen.findByText("No payments recorded");
+
+    await user.click(screen.getByRole("button", { name: "Request M-Pesa" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByLabelText(/M-Pesa phone/)).toHaveValue("0711000001");
+    await user.clear(dialog.getByLabelText(/Amount to request/));
+    await user.type(dialog.getByLabelText(/Amount to request/), "500");
+    await user.click(dialog.getByRole("button", { name: "Send STK push" }));
+
+    expect(await screen.findByText("Waiting for customer confirmation")).toBeInTheDocument();
+    expect(screen.getByText(checkoutRequestId)).toBeInTheDocument();
+
+    const stkCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).endsWith("/payments/mpesa/stkpush"),
+    );
+    const stkHeaders = new Headers(stkCall?.[1]?.headers);
+    expect(stkHeaders.get("Idempotency-Key")).toBeTruthy();
+    expect(JSON.parse(String(stkCall?.[1]?.body))).toEqual({
+      amount: 500,
+      phone: "0711000001",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Simulate success" }));
+
+    await waitFor(() => {
+      const simulateCall = fetchMock.mock.calls.find(([input]) =>
+        String(input).endsWith("/payments/mpesa/simulate"),
+      );
+      expect(simulateCall).toBeDefined();
+      expect(JSON.parse(String(simulateCall?.[1]?.body))).toEqual({
+        checkoutRequestId,
+        outcome: "SUCCESS",
+      });
+    });
+  });
+
   it("posts the recorded payment and lets the server settle the balance", async () => {
     const newPayment: PaymentRow = {
       ...payment,

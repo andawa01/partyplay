@@ -3,11 +3,13 @@ import { Prisma } from "@prisma/client";
 import { db } from "../config/db";
 import { badRequest, conflict, notFound } from "../lib/api-error";
 import { money } from "../lib/money";
+import { normalizeKenyanPhone } from "../lib/phone";
 import type {
   CreatePaymentInput,
   RefundPaymentInput,
   UpdatePaymentInput,
 } from "../schemas/payments";
+import { recordAudit, type AuditContext } from "./audit";
 import {
   claimIdempotency,
   completeIdempotency,
@@ -60,6 +62,13 @@ const paymentFields = {
   createdAt: true,
   updatedAt: true,
   paidBy: { select: { id: true, name: true, email: true } },
+  payerPhone: true,
+  checkoutRequestId: true,
+  merchantRequestId: true,
+  resultCode: true,
+  resultDesc: true,
+  mpesaReceiptNumber: true,
+  callbackReceivedAt: true,
   refunds: {
     select: refundFields,
     orderBy: { createdAt: "asc" },
@@ -72,6 +81,31 @@ function refundedAmount(payment: { refunds: Array<{ amount: Prisma.Decimal }> })
   return payment.refunds.reduce((sum, refund) => sum.plus(refund.amount), new Prisma.Decimal(0));
 }
 
+/** Safe audit shape: amounts and references only, never customer or card data. */
+function auditPayment(payment: {
+  id: string;
+  bookingId: string;
+  amount: Prisma.Decimal;
+  method: string;
+  status: string;
+  providerRef: string | null;
+  paidAt: Date | null;
+  mpesaReceiptNumber?: string | null;
+  checkoutRequestId?: string | null;
+}) {
+  return {
+    id: payment.id,
+    bookingId: payment.bookingId,
+    amount: money(payment.amount),
+    method: payment.method,
+    status: payment.status,
+    providerRef: payment.providerRef,
+    paidAt: payment.paidAt?.toISOString() ?? null,
+    mpesaReceiptNumber: payment.mpesaReceiptNumber ?? null,
+    checkoutRequestId: payment.checkoutRequestId ?? null,
+  };
+}
+
 function toPayment(row: PaymentRow) {
   const refunded = refundedAmount(row);
   const refundable = row.amount.minus(refunded);
@@ -80,6 +114,7 @@ function toPayment(row: PaymentRow) {
     ...row,
     amount: money(row.amount),
     paidAt: row.paidAt?.toISOString() ?? null,
+    callbackReceivedAt: row.callbackReceivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     refundedAmount: money(refunded),
@@ -238,7 +273,7 @@ async function insertRefund(
     });
   }
 
-  await tx.paymentRefund.create({
+  const refund = await tx.paymentRefund.create({
     data: {
       paymentId,
       amount,
@@ -246,6 +281,14 @@ async function insertRefund(
       reference: input.reference ?? null,
       refundedAt: input.refundedAt ? new Date(input.refundedAt) : new Date(),
       refundedById: adminId,
+    },
+    select: {
+      id: true,
+      amount: true,
+      reason: true,
+      reference: true,
+      refundedAt: true,
+      refundedById: true,
     },
   });
 
@@ -263,6 +306,7 @@ async function insertRefund(
   return {
     payment: updated,
     booking: { ...payment.booking, paidAmount },
+    refund,
   };
 }
 
@@ -289,6 +333,7 @@ export async function recordPayment(
   input: CreatePaymentInput,
   adminId: string,
   idempotency?: { key: string },
+  auditContext: AuditContext = {},
 ): Promise<PaymentCreationResponse> {
   const claim = idempotency
     ? await claimIdempotency({
@@ -353,6 +398,22 @@ export async function recordPayment(
       return { payment, booking: withPaidAmount };
     });
 
+    await recordAudit(
+      {
+        actorType: "ADMIN",
+        actorId: adminId,
+        action: "payment.created",
+        entityType: "Payment",
+        entityId: result.payment.id,
+        metadata: {
+          bookingId,
+          before: null,
+          after: auditPayment(result.payment),
+        },
+      },
+      auditContext,
+    );
+
     return {
       statusCode: 201,
       body: {
@@ -369,6 +430,273 @@ export async function recordPayment(
     }
     throw error;
   }
+}
+
+export type MpesaAttemptInput = {
+  amount: number;
+  payerPhone: string;
+  merchantRequestId: string;
+  checkoutRequestId: string;
+  description?: string | null;
+};
+
+export type MpesaAttemptResult = {
+  payment: ReturnType<typeof toPayment>;
+  booking: ReturnType<typeof paymentSummary>;
+};
+
+/**
+ * Creates the PENDING payment behind an STK push. The provider module owns the Daraja
+ * envelope; this function owns the money row, the balance check and the audit trail.
+ */
+export async function createMpesaPaymentAttempt(
+  bookingId: string,
+  input: MpesaAttemptInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+  idempotency?: { claimId: string; responseStatus: number; responseBody: unknown },
+): Promise<MpesaAttemptResult> {
+  const result = await db.$transaction(async (tx) => {
+    await lockBooking(tx, bookingId);
+    const booking = await loadBooking(tx, bookingId);
+    const amount = new Prisma.Decimal(input.amount.toFixed(2));
+    assertCanAcceptPayment(booking, amount);
+
+    const payment = await tx.payment.create({
+      data: {
+        bookingId,
+        amount,
+        method: "MPESA",
+        status: "PENDING",
+        providerRef: input.checkoutRequestId,
+        description: input.description ?? "M-Pesa STK push",
+        paidById: adminId,
+        payerPhone: input.payerPhone,
+        checkoutRequestId: input.checkoutRequestId,
+        merchantRequestId: input.merchantRequestId,
+      },
+      select: paymentFields,
+    });
+
+    const paidAmount = await recomputePaidAmount(tx, bookingId);
+    const withPaidAmount = { ...booking, paidAmount };
+
+    if (idempotency) {
+      await completeIdempotency(tx, idempotency.claimId, {
+        statusCode: idempotency.responseStatus,
+        body: idempotency.responseBody,
+      });
+    }
+
+    return { payment, booking: withPaidAmount };
+  });
+
+  await recordAudit(
+    {
+      actorType: "ADMIN",
+      actorId: adminId,
+      action: "payment.created",
+      entityType: "Payment",
+      entityId: result.payment.id,
+      metadata: {
+        bookingId,
+        source: "mpesa.stkpush",
+        before: null,
+        after: auditPayment(result.payment),
+      },
+    },
+    auditContext,
+  );
+
+  return {
+    payment: toPayment(result.payment),
+    booking: paymentSummary(result.booking),
+  };
+}
+
+export type MpesaCallbackSettlement = {
+  checkoutRequestId: string;
+  merchantRequestId: string;
+  resultCode: number;
+  resultDesc: string;
+  receiptNumber?: string | null;
+  callbackAmount?: number | null;
+  payerPhone?: string | null;
+  transactionDate?: Date | null;
+  rawCallback: Prisma.InputJsonValue;
+};
+
+export type MpesaCallbackResult = MpesaAttemptResult & { duplicate: boolean };
+
+/**
+ * Settles the PENDING payment for one checkout. Duplicate callbacks return the already
+ * terminal row without changing money or writing a second audit event.
+ */
+export async function applyMpesaCallback(
+  input: MpesaCallbackSettlement,
+  auditContext: AuditContext = {},
+): Promise<MpesaCallbackResult> {
+  const result = await db.$transaction(async (tx) => {
+    const initial = await tx.payment.findUnique({
+      where: { checkoutRequestId: input.checkoutRequestId },
+      select: { id: true, bookingId: true, status: true },
+    });
+
+    if (!initial) {
+      throw notFound(`No payment matches CheckoutRequestID "${input.checkoutRequestId}"`);
+    }
+
+    await lockBooking(tx, initial.bookingId);
+
+    const existing = await tx.payment.findUnique({
+      where: { id: initial.id },
+      select: {
+        id: true,
+        bookingId: true,
+        amount: true,
+        method: true,
+        status: true,
+        providerRef: true,
+        paidAt: true,
+        payerPhone: true,
+        mpesaReceiptNumber: true,
+        checkoutRequestId: true,
+        booking: { select: bookingPaymentFields },
+        refunds: { select: { amount: true } },
+      },
+    });
+
+    if (!existing) {
+      throw notFound(`No payment matches CheckoutRequestID "${input.checkoutRequestId}"`);
+    }
+
+    const terminal =
+      existing.status === "PAID" || existing.status === "FAILED" || existing.status === "REFUNDED";
+    if (terminal) {
+      const payment = await tx.payment.findUniqueOrThrow({
+        where: { id: existing.id },
+        select: paymentFields,
+      });
+      const booking = await loadBooking(tx, existing.bookingId);
+      return { duplicate: true, payment, booking, beforeStatus: existing.status };
+    }
+
+    const beforeStatus = existing.status;
+    const before = auditPayment(existing);
+    const now = new Date();
+    const callbackPhone = input.payerPhone
+      ? (normalizeKenyanPhone(input.payerPhone) ?? input.payerPhone)
+      : null;
+
+    if (input.resultCode === 0) {
+      const receipt = input.receiptNumber?.trim();
+      if (!receipt) {
+        throw badRequest("A successful M-Pesa callback must include MpesaReceiptNumber");
+      }
+
+      if (input.callbackAmount !== undefined && input.callbackAmount !== null) {
+        const callbackAmount = new Prisma.Decimal(input.callbackAmount.toFixed(2));
+        if (!callbackAmount.equals(existing.amount)) {
+          throw badRequest("The M-Pesa callback amount does not match the payment amount", {
+            expected: money(existing.amount),
+            received: money(callbackAmount),
+          });
+        }
+      }
+
+      assertCanAcceptPayment(existing.booking, existing.amount);
+
+      await tx.payment.update({
+        where: { id: existing.id },
+        data: {
+          status: "PAID",
+          providerRef: receipt,
+          paidAt: input.transactionDate ?? now,
+          payerPhone: callbackPhone ?? existing.payerPhone,
+          resultCode: input.resultCode,
+          resultDesc: input.resultDesc,
+          mpesaReceiptNumber: receipt,
+          rawCallback: input.rawCallback,
+          callbackReceivedAt: now,
+        },
+      });
+    } else {
+      await tx.payment.update({
+        where: { id: existing.id },
+        data: {
+          status: "FAILED",
+          payerPhone: callbackPhone ?? existing.payerPhone,
+          resultCode: input.resultCode,
+          resultDesc: input.resultDesc,
+          rawCallback: input.rawCallback,
+          callbackReceivedAt: now,
+        },
+      });
+    }
+
+    const paidAmount = await recomputePaidAmount(tx, existing.bookingId);
+    const payment = await tx.payment.findUniqueOrThrow({
+      where: { id: existing.id },
+      select: paymentFields,
+    });
+
+    return {
+      duplicate: false,
+      payment,
+      booking: { ...existing.booking, paidAmount },
+      beforeStatus,
+      before,
+    };
+  });
+
+  if (!result.duplicate) {
+    await recordAudit(
+      {
+        actorType: "SYSTEM",
+        action: "payment.mpesa.callback",
+        entityType: "Payment",
+        entityId: result.payment.id,
+        metadata: {
+          bookingId: result.payment.bookingId,
+          checkoutRequestId: input.checkoutRequestId,
+          merchantRequestId: input.merchantRequestId,
+          resultCode: input.resultCode,
+          resultDesc: input.resultDesc,
+          before: { status: result.beforeStatus },
+          after: auditPayment(result.payment),
+        },
+      },
+      auditContext,
+    );
+  }
+
+  return {
+    duplicate: result.duplicate,
+    payment: toPayment(result.payment),
+    booking: paymentSummary(result.booking),
+  };
+}
+
+/** Reads the attempt the simulation endpoint is allowed to settle. */
+export async function getMpesaAttempt(checkoutRequestId: string) {
+  const payment = await db.payment.findUnique({
+    where: { checkoutRequestId },
+    select: {
+      id: true,
+      bookingId: true,
+      amount: true,
+      status: true,
+      payerPhone: true,
+      checkoutRequestId: true,
+      merchantRequestId: true,
+    },
+  });
+
+  if (!payment) {
+    throw notFound(`No payment matches CheckoutRequestID "${checkoutRequestId}"`);
+  }
+
+  return payment;
 }
 
 /** Payment history plus a net running total and the derived status of the booking. */
@@ -408,7 +736,11 @@ export async function listPayments(bookingId: string) {
  * removed there because the booking is not agreed yet; once it is confirmed or closed,
  * money is changed by recording a refund instead.
  */
-export async function deletePayment(paymentId: string) {
+export async function deletePayment(
+  paymentId: string,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const result = await db.$transaction(async (tx) => {
     const basic = await tx.payment.findUnique({
       where: { id: paymentId },
@@ -426,6 +758,13 @@ export async function deletePayment(paymentId: string) {
       select: {
         id: true,
         bookingId: true,
+        amount: true,
+        method: true,
+        status: true,
+        providerRef: true,
+        paidAt: true,
+        mpesaReceiptNumber: true,
+        checkoutRequestId: true,
         booking: { select: bookingPaymentFields },
         refunds: { select: { id: true } },
       },
@@ -453,8 +792,25 @@ export async function deletePayment(paymentId: string) {
     return {
       deletedPaymentId: paymentId,
       booking: { ...payment.booking, paidAmount },
+      before: auditPayment(payment),
     };
   });
+
+  await recordAudit(
+    {
+      actorType: "ADMIN",
+      actorId: adminId,
+      action: "payment.deleted",
+      entityType: "Payment",
+      entityId: result.deletedPaymentId,
+      metadata: {
+        bookingId: result.booking.id,
+        before: result.before,
+        after: null,
+      },
+    },
+    auditContext,
+  );
 
   return {
     deletedPaymentId: result.deletedPaymentId,
@@ -463,7 +819,12 @@ export async function deletePayment(paymentId: string) {
 }
 
 /** Marks a payment PAID or FAILED and sets the provider reference; recomputes the cache. */
-export async function updatePayment(paymentId: string, input: UpdatePaymentInput) {
+export async function updatePayment(
+  paymentId: string,
+  input: UpdatePaymentInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const result = await db.$transaction(async (tx) => {
     const basic = await tx.payment.findUnique({
       where: { id: paymentId },
@@ -482,8 +843,12 @@ export async function updatePayment(paymentId: string, input: UpdatePaymentInput
         id: true,
         bookingId: true,
         amount: true,
+        method: true,
         status: true,
+        providerRef: true,
         paidAt: true,
+        mpesaReceiptNumber: true,
+        checkoutRequestId: true,
         booking: { select: bookingPaymentFields },
         refunds: { select: { amount: true } },
       },
@@ -543,8 +908,25 @@ export async function updatePayment(paymentId: string, input: UpdatePaymentInput
     return {
       payment,
       booking: { ...existing.booking, paidAmount },
+      before: auditPayment(existing),
     };
   });
+
+  await recordAudit(
+    {
+      actorType: "ADMIN",
+      actorId: adminId,
+      action: "payment.updated",
+      entityType: "Payment",
+      entityId: result.payment.id,
+      metadata: {
+        bookingId: result.payment.bookingId,
+        before: result.before,
+        after: auditPayment(result.payment),
+      },
+    },
+    auditContext,
+  );
 
   return {
     payment: toPayment(result.payment),
@@ -553,11 +935,37 @@ export async function updatePayment(paymentId: string, input: UpdatePaymentInput
 }
 
 /** Records money returned to the customer against one paid payment. */
-export async function refundPayment(paymentId: string, input: RefundPaymentInput, adminId: string) {
+export async function refundPayment(
+  paymentId: string,
+  input: RefundPaymentInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const result = await db.$transaction(async (tx) => insertRefund(tx, paymentId, input, adminId), {
     isolationLevel: "Serializable",
     timeout: 10_000,
   });
+
+  await recordAudit(
+    {
+      actorType: "ADMIN",
+      actorId: adminId,
+      action: "payment.refunded",
+      entityType: "Payment",
+      entityId: paymentId,
+      metadata: {
+        bookingId: result.payment.bookingId,
+        refundId: result.refund.id,
+        amount: money(result.refund.amount),
+        reason: result.refund.reason,
+        reference: result.refund.reference,
+        refundedAt: result.refund.refundedAt.toISOString(),
+        refundedById: result.refund.refundedById,
+        paymentStatus: result.payment.status,
+      },
+    },
+    auditContext,
+  );
 
   return {
     payment: toPayment(result.payment),

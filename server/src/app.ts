@@ -14,6 +14,7 @@ import bookingsRouter from "./routes/bookings";
 import calendarRouter from "./routes/calendar";
 import categoriesRouter from "./routes/categories";
 import equipmentRouter from "./routes/equipment";
+import mpesaRouter from "./routes/mpesa";
 import offersRouter from "./routes/offers";
 import packagesRouter from "./routes/packages";
 import siteRouter from "./routes/site";
@@ -63,6 +64,7 @@ export function createApp(): Express {
   app.use("/api/bookings", bookingsRouter);
   app.use("/api/packages", packagesRouter);
   app.use("/api/offers", offersRouter);
+  app.use("/api/payments", mpesaRouter);
   app.use("/api/site", siteRouter);
 
   // Anything under /api that reached this point matched no route.
