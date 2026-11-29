@@ -23,8 +23,10 @@ import {
   serverFieldErrors,
   type BookingDetails,
   type BookingQuoteRequest,
+  type CreateBookingRequest,
 } from "../../lib/bookings";
 import { currentMonth, todayCalendarDate } from "../../lib/dates";
+import { newIdempotencyKey } from "../../lib/idempotency";
 import { toast } from "../../lib/toast";
 
 const EMPTY_DETAILS: BookingDetails = {
@@ -61,6 +63,8 @@ export default function BookingPage() {
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [seedNote, setSeedNote] = useState("");
   const seededKey = useRef("");
+  // Retries of the same form contents reuse the key; changing anything starts a new one.
+  const pendingSubmission = useRef<{ key: string; signature: string } | null>(null);
 
   const packages = packagesQuery.data ?? [];
   const equipment = useMemo(() => catalogueQuery.data?.items ?? [], [catalogueQuery.data]);
@@ -299,28 +303,37 @@ export default function BookingPage() {
     }
 
     const email = parsed.data.email.trim();
-    createBooking.mutate(
-      {
-        startDate,
-        endDate,
-        packages:
-          selectedPackageId !== ""
-            ? [{ packageId: selectedPackageId, quantity: packageQuantity }]
-            : [],
-        equipment: Object.entries(equipmentQuantities)
-          .filter(([, quantity]) => quantity > 0)
-          .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
-        customer: {
-          name: parsed.data.name,
-          phone: parsed.data.phone,
-          ...(email === "" ? {} : { email }),
-        },
-        fulfilmentMethod: parsed.data.fulfilmentMethod,
-        ...(parsed.data.fulfilmentMethod === "DELIVERY"
-          ? { dropoffAddress: parsed.data.dropoffAddress }
-          : { pickupAddress: parsed.data.pickupAddress }),
-        ...(parsed.data.notes === "" ? {} : { notes: parsed.data.notes }),
+    const request: CreateBookingRequest = {
+      startDate,
+      endDate,
+      packages:
+        selectedPackageId !== ""
+          ? [{ packageId: selectedPackageId, quantity: packageQuantity }]
+          : [],
+      equipment: Object.entries(equipmentQuantities)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
+      customer: {
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        ...(email === "" ? {} : { email }),
       },
+      fulfilmentMethod: parsed.data.fulfilmentMethod,
+      ...(parsed.data.fulfilmentMethod === "DELIVERY"
+        ? { dropoffAddress: parsed.data.dropoffAddress }
+        : { pickupAddress: parsed.data.pickupAddress }),
+      ...(parsed.data.notes === "" ? {} : { notes: parsed.data.notes }),
+    };
+
+    const signature = JSON.stringify(request);
+    const idempotencyKey =
+      pendingSubmission.current?.signature === signature
+        ? pendingSubmission.current.key
+        : newIdempotencyKey();
+    pendingSubmission.current = { key: idempotencyKey, signature };
+
+    createBooking.mutate(
+      { request, idempotencyKey },
       {
         onSuccess: () => {
           toast.success("Booking request sent");
@@ -340,6 +353,7 @@ export default function BookingPage() {
   }
 
   function resetAfterSuccess() {
+    pendingSubmission.current = null;
     createBooking.reset();
     setSubmitError(null);
     setFieldErrors({});

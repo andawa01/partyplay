@@ -21,7 +21,13 @@ vi.mock("./lib/email", () => ({
 import { createApp } from "./app";
 import { db, ensureClient } from "./config/db";
 import { formatCalendarDate, todayInNairobi } from "./lib/dates";
-import { issuePasswordResetToken, PASSWORD_RESET_RETENTION_MS } from "./services/auth";
+import {
+  changePassword,
+  issuePasswordResetToken,
+  LOGIN_FAILURE_LIMIT,
+  login as loginService,
+  PASSWORD_RESET_RETENTION_MS,
+} from "./services/auth";
 
 /**
  * HTTP smoke tests: the real app, middleware and routes against the configured database.
@@ -68,6 +74,7 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
   let server: Server;
   let base: string;
   let cookie: string;
+  let csrfToken = "";
   let adminId: string;
   let categoryId: string;
   let equipmentId: string;
@@ -86,11 +93,14 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     path: string,
     options: { body?: unknown; cookie?: string } = {},
   ): Promise<{ status: number; body: Json }> {
+    const unsafe = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+    const cookieHeader = options.cookie ? `${options.cookie}; pp_csrf=${csrfToken}` : undefined;
     const response = await fetch(base + path, {
       method,
       headers: {
         ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(options.cookie ? { Cookie: options.cookie } : {}),
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        ...(unsafe && options.cookie && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
@@ -161,8 +171,11 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     const setCookie =
       (login.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
     const sessionCookie = setCookie.find((value) => value.startsWith("pt_sess="));
+    const csrfCookie = setCookie.find((value) => value.startsWith("pp_csrf="));
     expect(sessionCookie).toBeDefined();
+    expect(csrfCookie).toBeDefined();
     cookie = sessionCookie!.split(";")[0];
+    csrfToken = csrfCookie!.split(";")[0].slice("pp_csrf=".length);
 
     const dashboard = await api("GET", "/api/admin/dashboard", { cookie });
     expect(dashboard.status).toBe(200);
@@ -203,22 +216,100 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     }
     await db.category.deleteMany({ where: { id: categoryId } });
     await db.bookingStatusHistory.deleteMany({ where: { adminId } });
+    await db.auditLog.deleteMany({ where: { actorId: { in: [adminId, ...staffAccountIds] } } });
     await db.admin.deleteMany({ where: { id: { in: [adminId, ...staffAccountIds] } } });
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await db.$disconnect();
   }, 30_000);
 
-  it("reports health", async () => {
-    const { status, body } = await api("GET", "/api/health");
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "ok", service: "partyplay-api" });
+  it("reports health and sets security headers", async () => {
+    const response = await fetch(base + "/api/health");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "ok", service: "partyplay-api" });
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
   });
 
   it("refuses admin routes without a session", async () => {
     const { status, body } = await api("GET", "/api/admin/dashboard");
     expect(status).toBe(401);
     expect(body).toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("locks an account after repeated failed logins and clears it on success", async () => {
+    const lockEmail = `smoke-lock-${suffix}@example.test`;
+    const lockPassword = "Lockout-Password1";
+    const lockAdmin = await db.admin.create({
+      data: {
+        email: lockEmail,
+        name: "Lockout Test",
+        role: "STAFF",
+        password: await bcrypt.hash(lockPassword, 4),
+      },
+    });
+
+    for (let attempt = 0; attempt < LOGIN_FAILURE_LIMIT; attempt += 1) {
+      await expect(
+        loginService({ email: lockEmail, password: "Wrong-Password1" }),
+      ).rejects.toMatchObject({ status: 401 });
+    }
+
+    // The correct password is refused while the lock is active.
+    await expect(loginService({ email: lockEmail, password: lockPassword })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(
+      await db.auditLog.count({ where: { actorId: lockAdmin.id, action: "auth.login.locked" } }),
+    ).toBeGreaterThan(0);
+
+    // Once the window is over, the counter clears and the account can sign in.
+    await db.admin.update({
+      where: { id: lockAdmin.id },
+      data: { lockedUntil: new Date(Date.now() - 1_000) },
+    });
+    await expect(loginService({ email: lockEmail, password: lockPassword })).resolves.toMatchObject(
+      { admin: { id: lockAdmin.id } },
+    );
+
+    await db.auditLog.deleteMany({ where: { actorId: lockAdmin.id } });
+    await db.admin.delete({ where: { id: lockAdmin.id } });
+  }, 30_000);
+
+  it("bumps the session version and audits a password change", async () => {
+    const changeEmail = `smoke-change-${suffix}@example.test`;
+    const currentPassword = "Current-Password1";
+    const changed = await db.admin.create({
+      data: {
+        email: changeEmail,
+        name: "Password Change Test",
+        role: "STAFF",
+        password: await bcrypt.hash(currentPassword, 4),
+      },
+    });
+
+    const result = await changePassword(changed.id, {
+      currentPassword,
+      newPassword: "Changed-Password2",
+    });
+    expect(result.sessionVersion).toBe(changed.sessionVersion + 1);
+    expect(
+      await db.auditLog.count({ where: { actorId: changed.id, action: "auth.password.changed" } }),
+    ).toBe(1);
+
+    await db.auditLog.deleteMany({ where: { actorId: changed.id } });
+    await db.admin.delete({ where: { id: changed.id } });
+  }, 30_000);
+
+  it("rejects a cookie-authenticated mutation without a CSRF token", async () => {
+    const response = await fetch(base + "/api/admin/bookings/not-a-booking/payments", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: 100 }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "CSRF_INVALID" });
   });
 
   it("rejects an empty booking request", async () => {

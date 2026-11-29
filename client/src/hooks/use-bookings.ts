@@ -49,10 +49,17 @@ export function useBookingLookup() {
 
 export function useCreateBooking() {
   return useMutation({
-    mutationFn: async (request: CreateBookingRequest) =>
+    mutationFn: async ({
+      request,
+      idempotencyKey,
+    }: {
+      request: CreateBookingRequest;
+      idempotencyKey: string;
+    }) =>
       (
         await apiFetch<CreatedBooking>("/api/bookings", {
           method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
           body: JSON.stringify(request),
         })
       ).data,

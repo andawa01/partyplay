@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { EquipmentCategory, PricingMode } from "./catalogue";
 import { isValidCalendarDate } from "./dates";
+import { KENYAN_PHONE_ERROR, normalizeKenyanPhone } from "./phone";
 
 export interface AdminEquipment {
   id: string;
@@ -668,7 +669,15 @@ export const transportProviderFormSchema = z.object({
   phone: z
     .string()
     .trim()
-    .regex(/^\d{10}$/, "Enter exactly 10 digits, e.g. 0712345678"),
+    .max(24, KENYAN_PHONE_ERROR)
+    .transform((value, ctx) => {
+      const normalized = normalizeKenyanPhone(value);
+      if (!normalized) {
+        ctx.addIssue({ code: "custom", message: KENYAN_PHONE_ERROR });
+        return z.NEVER;
+      }
+      return normalized;
+    }),
   serviceArea: z.string().trim().max(200, "Keep the service area to 200 characters"),
   notes: z.string().trim().max(1000, "Keep the notes to 1000 characters"),
   isActive: z.boolean(),

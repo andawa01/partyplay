@@ -51,7 +51,7 @@ export function TransportProvidersPanel() {
       <div id="transport-catalogue-heading">
         <PanelHeader
           title="Transport providers"
-          description="The drivers and vehicles available for deliveries. Phone numbers are 10 digits and must be unique."
+          description="The drivers and vehicles available for deliveries. Phone numbers are stored in local 10-digit form and must be unique."
           count={rows.length}
           createLabel="Add provider"
           onCreate={() => setCreating(true)}
@@ -274,8 +274,8 @@ function TransportProviderFormDialog({
           <FormField label="Phone" htmlFor="provider-phone" required error={errors.phone}>
             <Input
               id="provider-phone"
-              inputMode="numeric"
-              maxLength={10}
+              inputMode="tel"
+              maxLength={24}
               value={values.phone}
               onChange={(event) => setField("phone", event.target.value)}
               placeholder="0712345678"

@@ -2,6 +2,7 @@ import "dotenv/config";
 import type { Prisma } from "@prisma/client";
 import bcrypt from "bcrypt";
 import { db, ensureClient } from "./config/db";
+import { passwordSchema } from "./schemas/auth";
 
 /**
  * Idempotent seeders: every row is matched by its natural key (slug, email) and left
@@ -62,7 +63,15 @@ async function main() {
   console.log("seeding...");
 
   // ---- Admin ----
-  const adminPassword = await bcrypt.hash("partyplay-admin-2024", 12);
+  // No default password: a seed that runs without an explicit strong value would create
+  // a known owner login. Existing accounts are left untouched, so re-seeding is safe.
+  const passwordCheck = passwordSchema.safeParse(process.env.ADMIN_PASSWORD ?? "");
+  if (!passwordCheck.success) {
+    throw new Error(
+      `Set ADMIN_PASSWORD before seeding. ${passwordCheck.error.issues[0]?.message ?? "Choose a strong password."}`,
+    );
+  }
+  const adminPassword = await bcrypt.hash(passwordCheck.data, 12);
   const admin = await db.admin.upsert({
     where: { email: "owner@partyplay.co.ke" },
     update: {},

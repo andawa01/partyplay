@@ -15,8 +15,18 @@ import * as providers from "../controllers/transport-providers";
 import * as uploads from "../controllers/uploads";
 import { asyncHandler } from "../lib/async";
 import { requireAdmin, requireRole } from "../middleware/auth";
+import { createRateLimiter } from "../middleware/rate-limit";
 
 const router = Router();
+
+/** A stolen session still cannot hammer the admin API at full speed. */
+const adminRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  message: "Too many admin requests. Wait a few minutes and try again.",
+});
+
+router.use(adminRateLimiter);
 
 // One guard for the whole surface: no admin route can be reachable without a session,
 // and no future route can forget to add it.

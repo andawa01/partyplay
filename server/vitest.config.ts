@@ -4,6 +4,9 @@ export default defineConfig({
   test: {
     globalSetup: ["./vitest.global-setup.ts"],
     setupFiles: ["./vitest.setup.ts"],
+    // The HTTP suites share one seeded database and assert global aggregates such as the
+    // dashboard's pending count. Running files in parallel makes those counts racy.
+    fileParallelism: false,
     // `npm run build` emits compiled tests into dist; never run those as source tests.
     exclude: ["dist/**", "node_modules/**"],
     coverage: {

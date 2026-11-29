@@ -9,10 +9,14 @@ import { isEmailConfigured, sendPasswordResetEmail } from "../lib/email";
 import { passwordResetUrl } from "../lib/password-reset";
 import { signSessionToken } from "../lib/tokens";
 import type { ChangePasswordInput, LoginInput, ResetPasswordInput } from "../schemas/auth";
+import { recordAudit, type AuditContext } from "./audit";
 
 export const PASSWORD_COST = 12;
 export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 export const PASSWORD_RESET_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const LOGIN_FAILURE_LIMIT = 5;
+export const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
 export interface AdminSummary {
   id: string;
@@ -45,19 +49,69 @@ function getDummyHash(): Promise<string> {
   return dummyHash;
 }
 
-export async function login(input: LoginInput): Promise<{ admin: AdminSummary; token: string }> {
+export async function login(
+  input: LoginInput,
+  context: AuditContext = {},
+): Promise<{ admin: AdminSummary; token: string }> {
   const admin = await db.admin.findUnique({
     where: { email: input.email },
-    select: { ...adminSummaryFields, password: true, sessionVersion: true, isActive: true },
+    select: {
+      ...adminSummaryFields,
+      password: true,
+      sessionVersion: true,
+      isActive: true,
+      failedLoginAttempts: true,
+      lastFailedLoginAt: true,
+      lockedUntil: true,
+    },
   });
 
   if (!admin) {
     await bcrypt.compare(input.password, await getDummyHash());
+    await recordAudit(
+      {
+        action: "auth.login.failed",
+        metadata: { email: input.email, reason: "unknown_account" },
+      },
+      context,
+    );
     throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
+  const now = new Date();
+  const locked = admin.lockedUntil !== null && admin.lockedUntil.getTime() > now.getTime();
   const passwordMatches = await bcrypt.compare(input.password, admin.password);
+
+  // Keep the response identical to a bad password so lockout does not confirm that an
+  // account exists. The audit row is the operator's clue.
+  if (locked) {
+    await recordAudit(
+      {
+        actorType: "ADMIN",
+        actorId: admin.id,
+        action: "auth.login.locked",
+        metadata: { email: admin.email, lockedUntil: admin.lockedUntil?.toISOString() },
+      },
+      context,
+    );
+    throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
+  }
+
   if (!passwordMatches) {
+    const failure = await registerFailedLogin(admin.id, now);
+    await recordAudit(
+      {
+        actorType: "ADMIN",
+        actorId: admin.id,
+        action: failure.lockedUntil ? "auth.login.locked" : "auth.login.failed",
+        metadata: {
+          email: admin.email,
+          attempts: failure.failedLoginAttempts,
+          lockedUntil: failure.lockedUntil?.toISOString() ?? null,
+        },
+      },
+      context,
+    );
     throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
@@ -65,7 +119,25 @@ export async function login(input: LoginInput): Promise<{ admin: AdminSummary; t
     throw forbidden("This account has been disabled. Ask the owner to re-enable it.");
   }
 
-  const { password: _password, sessionVersion, isActive: _isActive, ...summary } = admin;
+  // A successful sign-in clears a lapsed window and any stale counter.
+  await db.admin.update({
+    where: { id: admin.id },
+    data: { failedLoginAttempts: 0, lastFailedLoginAt: null, lockedUntil: null },
+  });
+  await recordAudit(
+    { actorType: "ADMIN", actorId: admin.id, action: "auth.login.succeeded" },
+    context,
+  );
+
+  const {
+    password: _password,
+    sessionVersion,
+    isActive: _isActive,
+    failedLoginAttempts: _failedLoginAttempts,
+    lastFailedLoginAt: _lastFailedLoginAt,
+    lockedUntil: _lockedUntil,
+    ...summary
+  } = admin;
   return {
     admin: summary,
     token: signSessionToken(admin.id, sessionVersion),
@@ -73,6 +145,48 @@ export async function login(input: LoginInput): Promise<{ admin: AdminSummary; t
 }
 
 /** Resolves the admin behind a session token; null means the row is gone. */
+/**
+ * Counts a failure under a per-account lock so parallel attempts cannot race past the
+ * threshold by both reading the same old counter.
+ */
+async function registerFailedLogin(
+  adminId: string,
+  now: Date,
+): Promise<{ failedLoginAttempts: number; lockedUntil: Date | null }> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`login:${adminId}`}))`;
+    const row = await tx.admin.findUnique({
+      where: { id: adminId },
+      select: { failedLoginAttempts: true, lastFailedLoginAt: true, lockedUntil: true },
+    });
+
+    if (!row) {
+      return { failedLoginAttempts: 0, lockedUntil: null };
+    }
+
+    const windowStart = new Date(now.getTime() - LOGIN_FAILURE_WINDOW_MS);
+    const lockExpired = row.lockedUntil !== null && row.lockedUntil.getTime() <= now.getTime();
+    const previousAttempts =
+      !lockExpired &&
+      row.lastFailedLoginAt !== null &&
+      row.lastFailedLoginAt.getTime() >= windowStart.getTime()
+        ? row.failedLoginAttempts
+        : 0;
+    const failedLoginAttempts = previousAttempts + 1;
+    const lockedUntil =
+      failedLoginAttempts >= LOGIN_FAILURE_LIMIT
+        ? new Date(now.getTime() + LOGIN_LOCKOUT_MS)
+        : null;
+
+    await tx.admin.update({
+      where: { id: adminId },
+      data: { failedLoginAttempts, lastFailedLoginAt: now, lockedUntil },
+    });
+
+    return { failedLoginAttempts, lockedUntil };
+  });
+}
+
 export async function findAdminForSession(adminId: string): Promise<AdminSession | null> {
   return db.admin.findUnique({
     where: { id: adminId },
@@ -80,7 +194,11 @@ export async function findAdminForSession(adminId: string): Promise<AdminSession
   });
 }
 
-export async function changePassword(adminId: string, input: ChangePasswordInput): Promise<void> {
+export async function changePassword(
+  adminId: string,
+  input: ChangePasswordInput,
+  context: AuditContext = {},
+): Promise<{ sessionVersion: number }> {
   const admin = await db.admin.findUnique({
     where: { id: adminId },
     select: { password: true },
@@ -96,7 +214,26 @@ export async function changePassword(adminId: string, input: ChangePasswordInput
   }
 
   const password = await bcrypt.hash(input.newPassword, PASSWORD_COST);
-  await db.admin.update({ where: { id: adminId }, data: { password } });
+  // Bumping the version revokes every cookie issued before this change, including the
+  // one making this request. The controller immediately issues a replacement token so
+  // this browser stays signed in while every other device is logged out.
+  const updated = await db.admin.update({
+    where: { id: adminId },
+    data: {
+      password,
+      sessionVersion: { increment: 1 },
+      failedLoginAttempts: 0,
+      lastFailedLoginAt: null,
+      lockedUntil: null,
+    },
+    select: { sessionVersion: true },
+  });
+  await recordAudit(
+    { actorType: "ADMIN", actorId: adminId, action: "auth.password.changed" },
+    context,
+  );
+
+  return updated;
 }
 
 function hashResetToken(token: string): string {
@@ -184,7 +321,10 @@ export async function requestPasswordReset(email: string): Promise<void> {
  * Consumes a reset token and changes the password in one transaction. The conditional
  * `updateMany` means two concurrent submissions cannot both reset the account.
  */
-export async function resetPassword(input: ResetPasswordInput): Promise<void> {
+export async function resetPassword(
+  input: ResetPasswordInput,
+  context: AuditContext = {},
+): Promise<void> {
   const now = new Date();
   const record = await db.passwordResetToken.findUnique({
     where: { tokenHash: hashResetToken(input.token) },
@@ -216,7 +356,22 @@ export async function resetPassword(input: ResetPasswordInput): Promise<void> {
 
     await tx.admin.update({
       where: { id: record.adminId },
-      data: { password, sessionVersion: { increment: 1 } },
+      data: {
+        password,
+        sessionVersion: { increment: 1 },
+        failedLoginAttempts: 0,
+        lastFailedLoginAt: null,
+        lockedUntil: null,
+      },
     });
   });
+
+  await recordAudit(
+    {
+      actorType: "ADMIN",
+      actorId: record.adminId,
+      action: "auth.password.reset",
+    },
+    context,
+  );
 }

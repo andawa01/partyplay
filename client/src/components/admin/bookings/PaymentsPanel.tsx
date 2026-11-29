@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   useBookingPayments,
@@ -41,6 +41,7 @@ import {
 } from "../../../lib/admin-payments";
 import { isApiError } from "../../../lib/api";
 import { formatDateTime } from "../../../lib/dates";
+import { newIdempotencyKey } from "../../../lib/idempotency";
 import { formatMoney } from "../../../lib/money";
 import { toast } from "../../../lib/toast";
 import { Alert, AlertDescription, AlertTitle } from "../../ui/alert";
@@ -586,6 +587,7 @@ function RecordPaymentDialog({
   const [values, setValues] = useState<PaymentFormValues>(emptyPaymentForm);
   const [errors, setErrors] = useState<PaymentFieldErrors>({});
   const record = useRecordPayment();
+  const pendingSubmission = useRef<{ key: string; signature: string } | null>(null);
 
   function setField<K extends keyof PaymentFormValues>(field: K, value: PaymentFormValues[K]) {
     setValues((current) => ({ ...current, [field]: value }));
@@ -609,10 +611,19 @@ function RecordPaymentDialog({
       return;
     }
 
+    const payload = paymentPayload(parsed.data);
+    const signature = JSON.stringify(payload);
+    const idempotencyKey =
+      pendingSubmission.current?.signature === signature
+        ? pendingSubmission.current.key
+        : newIdempotencyKey();
+    pendingSubmission.current = { key: idempotencyKey, signature };
+
     record.mutate(
-      { bookingId, input: paymentPayload(parsed.data) },
+      { bookingId, input: payload, idempotencyKey },
       {
         onSuccess: (result) => {
+          pendingSubmission.current = null;
           toast.success("Payment recorded", {
             description: `${formatMoney(result.payment.amount, currency)} via ${paymentMethodLabel(
               result.payment.method,

@@ -21,6 +21,10 @@ model Admin {
   isActive       Boolean  @default(true)
   // Incremented when a password reset must invalidate every existing session.
   sessionVersion Int      @default(0)
+  // Login lockout state. Counters reset on success or when the window expires.
+  failedLoginAttempts Int       @default(0)
+  lastFailedLoginAt   DateTime?
+  lockedUntil         DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -54,6 +58,48 @@ enum Role {
   OWNER
   ADMIN
   STAFF
+}
+
+// Append-only security and money trail. Deliberately has no foreign key to Admin so a
+// deleted account cannot erase the history; the actor id is kept as a plain string.
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorType  String? // ADMIN, CUSTOMER or SYSTEM
+  actorId    String?
+  action     String // e.g. auth.login.failed, payment.deleted
+  entityType String?
+  entityId   String?
+  ip         String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+}
+
+// Durable idempotency records for the two writes that must never happen twice: public
+// booking creation and admin payment recording. A row is claimed before the business
+// transaction, completed in the same transaction as the result, and replayed verbatim.
+model IdempotencyKey {
+  id           String    @id @default(uuid())
+  key          String    @db.VarChar(128)
+  scope        String    @db.VarChar(128)
+  actorType    String?
+  actorId      String?
+  requestHash  String    @db.VarChar(64)
+  state        String    @default("IN_PROGRESS")
+  statusCode   Int?
+  responseBody Json?
+  completedAt  DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([key, scope])
+  @@index([expiresAt])
+  @@index([state, updatedAt])
 }
 
 // ---------------------------------------------------------------------------

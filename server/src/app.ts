@@ -3,8 +3,10 @@ import cors from "cors";
 import express, { type Express } from "express";
 
 import { db } from "./config/db";
+import { csrfProtection } from "./middleware/csrf";
 import { errorHandler, notFoundHandler, requestId } from "./middleware/error";
 import { requestLogger } from "./middleware/request-logger";
+import { securityHeaders } from "./middleware/security-headers";
 import adminRouter from "./routes/admin";
 import authRouter from "./routes/auth";
 import availabilityRouter from "./routes/availability";
@@ -31,12 +33,14 @@ export function createApp(): Express {
   }
 
   app.use(requestId);
+  app.use(securityHeaders);
   app.use(requestLogger);
   // `credentials` lets the client send the session cookie when it calls the API on a
   // different origin (it is same-origin behind the Vite proxy and Caddy in production).
   app.use(cors({ origin: process.env.CLIENT_URL ?? "http://localhost:5173", credentials: true }));
   app.use(cookieParser());
   app.use(express.json());
+  app.use(csrfProtection);
 
   // Keeps the original contract: the compose health check depends on this shape.
   app.get("/api/health", async (_req, res) => {

@@ -208,7 +208,7 @@ export default function AdminSettingsPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <p className="text-xs leading-relaxed text-slate-500">
-                You stay signed in on this device after changing the password.
+                You stay signed in on this device; every other session is signed out.
               </p>
               <Button type="submit" isLoading={changePassword.isPending}>
                 {changePassword.isPending ? "Updating…" : "Update password"}

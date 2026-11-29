@@ -8,6 +8,7 @@ import {
   resetPasswordSchema,
 } from "./auth";
 import { createBookingSchema } from "./bookings";
+import { PHONE_ERROR } from "./common";
 import { createPaymentSchema, refundPaymentSchema } from "./payments";
 import { updateSettingsSchema } from "./settings";
 import { createTransportProviderSchema } from "./transport-providers";
@@ -23,11 +24,17 @@ const booking = {
 };
 
 describe("phone validation", () => {
-  it("accepts exactly 10 digits for a booking", () => {
-    expect(createBookingSchema.safeParse(booking).success).toBe(true);
+  it("accepts and normalises every common Kenyan form", () => {
+    for (const phone of ["0712345678", "+254712345678", "254712345678", "+254 712 345 678"]) {
+      const parsed = createBookingSchema.parse({
+        ...booking,
+        customer: { ...booking.customer, phone },
+      });
+      expect(parsed.customer.phone).toBe("0712345678");
+    }
   });
 
-  it.each(["071234567", "07123456789", "+254712345678", "0712 345 678", "07123abc78"])(
+  it.each(["071234567", "07123456789", "+25471234567", "0712 345 678 ext", "07123abc78"])(
     "rejects %s",
     (phone) => {
       const result = createBookingSchema.safeParse({
@@ -36,15 +43,15 @@ describe("phone validation", () => {
       });
       expect(result.success).toBe(false);
       if (!result.success) {
-        expect(result.error.issues[0]?.message).toBe("Phone number must be exactly 10 digits");
+        expect(result.error.issues[0]?.message).toBe(PHONE_ERROR);
       }
     },
   );
 
   it("applies the same rule to transport providers", () => {
     expect(
-      createTransportProviderSchema.safeParse({ name: "Driver", phone: "0712345678" }).success,
-    ).toBe(true);
+      createTransportProviderSchema.parse({ name: "Driver", phone: "+254712345678" }).phone,
+    ).toBe("0712345678");
     expect(
       createTransportProviderSchema.safeParse({ name: "Driver", phone: "071234567" }).success,
     ).toBe(false);
