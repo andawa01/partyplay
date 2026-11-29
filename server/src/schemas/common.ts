@@ -45,5 +45,16 @@ export const imagePublicIdSchema = z
 
 export const slugParamsSchema = z.object({ slug: slugSchema });
 
+/**
+ * Opaque client-generated key for a write that must be safe to retry. Allowed characters
+ * cover UUIDs, ULIDs and base64url values without accepting arbitrary header content.
+ */
+export const idempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8, "Idempotency-Key must be at least 8 characters")
+  .max(128, "Idempotency-Key must be at most 128 characters")
+  .regex(/^[A-Za-z0-9._~:-]+$/, "Idempotency-Key contains unsupported characters");
+
 /** Admin routes address rows by id, the same way the database does. */
 export const idParamsSchema = z.object({ id: z.string().min(1).max(64) });

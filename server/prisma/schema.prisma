@@ -79,6 +79,29 @@ model AuditLog {
   @@index([entityType, entityId])
 }
 
+// Durable idempotency records for the two writes that must never happen twice: public
+// booking creation and admin payment recording. A row is claimed before the business
+// transaction, completed in the same transaction as the result, and replayed verbatim.
+model IdempotencyKey {
+  id           String    @id @default(uuid())
+  key          String    @db.VarChar(128)
+  scope        String    @db.VarChar(128)
+  actorType    String?
+  actorId      String?
+  requestHash  String    @db.VarChar(64)
+  state        String    @default("IN_PROGRESS")
+  statusCode   Int?
+  responseBody Json?
+  completedAt  DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([key, scope])
+  @@index([expiresAt])
+  @@index([state, updatedAt])
+}
+
 // ---------------------------------------------------------------------------
 // Equipment catalogue
 // ---------------------------------------------------------------------------

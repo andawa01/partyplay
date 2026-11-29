@@ -64,10 +64,19 @@ export function useRecordPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ bookingId, input }: { bookingId: string; input: PaymentWriteInput }) =>
+    mutationFn: async ({
+      bookingId,
+      input,
+      idempotencyKey,
+    }: {
+      bookingId: string;
+      input: PaymentWriteInput;
+      idempotencyKey: string;
+    }) =>
       (
         await apiFetch<PaymentMutationResult>(`/api/admin/bookings/${bookingId}/payments`, {
           method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
           body: JSON.stringify(input),
         })
       ).data,

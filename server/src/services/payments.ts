@@ -8,6 +8,12 @@ import type {
   RefundPaymentInput,
   UpdatePaymentInput,
 } from "../schemas/payments";
+import {
+  claimIdempotency,
+  completeIdempotency,
+  hashRequest,
+  releaseIdempotency,
+} from "./idempotency";
 
 /**
  * Payments (F9) and refunds (F12). `Booking.paidAmount` is a cache of
@@ -260,49 +266,109 @@ async function insertRefund(
   };
 }
 
+export type PaymentCreationResponse = {
+  statusCode: number;
+  body: {
+    data: {
+      payment: ReturnType<typeof toPayment>;
+      booking: ReturnType<typeof paymentSummary>;
+    };
+  };
+  replayed: boolean;
+};
+
 /**
  * Records a payment. Cash, M-Pesa and bank transfers are PAID immediately when the caller
  * supplies `paidAt`; MANUAL/OTHER start PENDING and are confirmed with PATCH.
+ *
+ * An Idempotency-Key makes a retried POST replay the original payment instead of adding a
+ * second row for the same money.
  */
-export async function recordPayment(bookingId: string, input: CreatePaymentInput, adminId: string) {
-  const result = await db.$transaction(async (tx) => {
-    await lockBooking(tx, bookingId);
-    const booking = await loadBooking(tx, bookingId);
+export async function recordPayment(
+  bookingId: string,
+  input: CreatePaymentInput,
+  adminId: string,
+  idempotency?: { key: string },
+): Promise<PaymentCreationResponse> {
+  const claim = idempotency
+    ? await claimIdempotency({
+        key: idempotency.key,
+        scope: `payment.create:${bookingId}`,
+        requestHash: hashRequest(input),
+        actorType: "ADMIN",
+        actorId: adminId,
+      })
+    : null;
 
-    const amount = new Prisma.Decimal(input.amount.toFixed(2));
-    assertCanAcceptPayment(booking, amount);
+  if (claim?.kind === "replay") {
+    return {
+      statusCode: claim.statusCode,
+      body: claim.body as PaymentCreationResponse["body"],
+      replayed: true,
+    };
+  }
 
-    const settlesImmediately =
-      (input.method === "CASH" || input.method === "MPESA" || input.method === "BANK_TRANSFER") &&
-      input.paidAt !== undefined &&
-      input.paidAt !== null;
+  try {
+    const result = await db.$transaction(async (tx) => {
+      await lockBooking(tx, bookingId);
+      const booking = await loadBooking(tx, bookingId);
 
-    const payment = await tx.payment.create({
-      data: {
-        bookingId,
-        amount,
-        method: input.method,
-        status: settlesImmediately ? "PAID" : "PENDING",
-        providerRef: input.providerRef ?? null,
-        description: input.description ?? null,
-        paidAt: input.paidAt ? new Date(input.paidAt) : null,
-        paidById: adminId,
-      },
-      select: paymentFields,
+      const amount = new Prisma.Decimal(input.amount.toFixed(2));
+      assertCanAcceptPayment(booking, amount);
+
+      const settlesImmediately =
+        (input.method === "CASH" || input.method === "MPESA" || input.method === "BANK_TRANSFER") &&
+        input.paidAt !== undefined &&
+        input.paidAt !== null;
+
+      const payment = await tx.payment.create({
+        data: {
+          bookingId,
+          amount,
+          method: input.method,
+          status: settlesImmediately ? "PAID" : "PENDING",
+          providerRef: input.providerRef ?? null,
+          description: input.description ?? null,
+          paidAt: input.paidAt ? new Date(input.paidAt) : null,
+          paidById: adminId,
+        },
+        select: paymentFields,
+      });
+
+      const paidAmount = await recomputePaidAmount(tx, bookingId);
+      const withPaidAmount = { ...booking, paidAmount };
+
+      if (claim?.kind === "claimed") {
+        await completeIdempotency(tx, claim.id, {
+          statusCode: 201,
+          body: {
+            data: {
+              payment: toPayment(payment),
+              booking: paymentSummary(withPaidAmount),
+            },
+          },
+        });
+      }
+
+      return { payment, booking: withPaidAmount };
     });
 
-    const paidAmount = await recomputePaidAmount(tx, bookingId);
-
     return {
-      payment,
-      booking: { ...booking, paidAmount },
+      statusCode: 201,
+      body: {
+        data: {
+          payment: toPayment(result.payment),
+          booking: paymentSummary(result.booking),
+        },
+      },
+      replayed: false,
     };
-  });
-
-  return {
-    payment: toPayment(result.payment),
-    booking: paymentSummary(result.booking),
-  };
+  } catch (error) {
+    if (claim?.kind === "claimed") {
+      await releaseIdempotency(claim.id);
+    }
+    throw error;
+  }
 }
 
 /** Payment history plus a net running total and the derived status of the booking. */

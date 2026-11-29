@@ -24,6 +24,12 @@ import { findShortages, type DemandLine } from "./availability";
 import { getBlackoutsForRange, serializeBlackout } from "./blackouts";
 import { assertTransition } from "./booking-status";
 import { expireOverdueBookings } from "./hold-expiry";
+import {
+  claimIdempotency,
+  completeIdempotency,
+  hashRequest,
+  releaseIdempotency,
+} from "./idempotency";
 import { notifyBookingReceived, notifyBookingStatusChanged } from "./notifications";
 import { derivePaymentStatus } from "./payments";
 import {
@@ -248,42 +254,90 @@ type BookingCreationResult = {
   currency: string;
 };
 
+export type BookingCreationResponse = {
+  statusCode: number;
+  body: { data: ReturnType<typeof toPublicBooking> };
+  replayed: boolean;
+};
+
 /**
  * Creates the request. Retries the whole transaction on a serialization/deadlock failure
  * or a booking-code collision, because a failed statement cannot be retried in place.
+ *
+ * With an Idempotency-Key the claim is made before pricing and stock work, and the exact
+ * response is committed with the booking. A retry or a double-click therefore replays the
+ * first result instead of creating a second hold.
  */
-export async function createBookingRequest(input: CreateBookingInput) {
+export async function createBookingRequest(
+  input: CreateBookingInput,
+  idempotency?: { key: string },
+): Promise<BookingCreationResponse> {
   const { startDate, endDate, days } = parseBookingRange(input.startDate, input.endDate);
 
-  for (let attempt = 1; attempt <= SERIALIZATION_ATTEMPTS; attempt += 1) {
-    try {
-      const result = await createInTransaction(input, startDate, endDate, days);
+  const claim = idempotency
+    ? await claimIdempotency({
+        key: idempotency.key,
+        scope: "booking.create",
+        requestHash: hashRequest(input),
+        actorType: "CUSTOMER",
+      })
+    : null;
 
-      // Best-effort and awaited so the customer is told even when the process exits right
-      // after the response; the service swallows send failures.
-      await notifyBookingReceived({
-        id: result.booking.id,
-        code: result.booking.code,
-        customerName: input.customer.name,
-        customerEmail: input.customer.email ?? null,
-        customerPhone: input.customer.phone ?? null,
-        startDate,
-        endDate,
-        totalAmount: result.price.totalAmount.toFixed(2),
-        currency: result.currency,
-        holdExpiresAt: result.expiresAt,
-      });
-
-      return toPublicBooking(result);
-    } catch (error) {
-      const retryable = isRetryableTransactionError(error) || isBookingCodeCollision(error);
-      if (!retryable || attempt === SERIALIZATION_ATTEMPTS) {
-        throw error;
-      }
-    }
+  if (claim?.kind === "replay") {
+    return {
+      statusCode: claim.statusCode,
+      body: claim.body as BookingCreationResponse["body"],
+      replayed: true,
+    };
   }
 
-  throw new ApiError(500, "BOOKING_CREATE_FAILED", "The booking could not be created");
+  try {
+    for (let attempt = 1; attempt <= SERIALIZATION_ATTEMPTS; attempt += 1) {
+      try {
+        const result = await createInTransaction(
+          input,
+          startDate,
+          endDate,
+          days,
+          claim?.kind === "claimed" ? claim.id : undefined,
+        );
+
+        // Best-effort and awaited so the customer is told even when the process exits right
+        // after the response; the service swallows send failures. Replays skip this, so a
+        // duplicate submission never sends a second acknowledgement.
+        await notifyBookingReceived({
+          id: result.booking.id,
+          code: result.booking.code,
+          customerName: input.customer.name,
+          customerEmail: input.customer.email ?? null,
+          customerPhone: input.customer.phone ?? null,
+          startDate,
+          endDate,
+          totalAmount: result.price.totalAmount.toFixed(2),
+          currency: result.currency,
+          holdExpiresAt: result.expiresAt,
+        });
+
+        return {
+          statusCode: 201,
+          body: { data: toPublicBooking(result) },
+          replayed: false,
+        };
+      } catch (error) {
+        const retryable = isRetryableTransactionError(error) || isBookingCodeCollision(error);
+        if (!retryable || attempt === SERIALIZATION_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
+
+    throw new ApiError(500, "BOOKING_CREATE_FAILED", "The booking could not be created");
+  } catch (error) {
+    if (claim?.kind === "claimed") {
+      await releaseIdempotency(claim.id);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -416,6 +470,7 @@ async function createInTransaction(
   startDate: Date,
   endDate: Date,
   days: number,
+  idempotencyClaimId?: string,
 ): Promise<BookingCreationResult> {
   return db.$transaction(
     async (tx) => {
@@ -528,7 +583,18 @@ async function createInTransaction(
         },
       });
 
-      return { booking, price, days, holdMinutes, expiresAt, currency };
+      const result = { booking, price, days, holdMinutes, expiresAt, currency };
+
+      // Same transaction as the booking: the replay body can never describe a booking
+      // that was rolled back, and a committed booking always has its replay body.
+      if (idempotencyClaimId) {
+        await completeIdempotency(tx, idempotencyClaimId, {
+          statusCode: 201,
+          body: { data: toPublicBooking(result) },
+        });
+      }
+
+      return result;
     },
     { isolationLevel: "Serializable", timeout: 10_000 },
   );
