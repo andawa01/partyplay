@@ -99,7 +99,7 @@ in later without re-discovering them.
 |---|---|---|
 | ~~No booking emails~~ | **Done in F15:** the customer is emailed when a request arrives and when it is confirmed, rejected, cancelled or expires; the business address gets a new-request alert. Customers without an email still need a phone call. | — |
 | No WhatsApp / SMS | Same events as the email notifications, but on the channel most customers actually use. Email or a manual call is the fallback. | M |
-| No M-Pesa / Daraja integration | Payments are typed in by hand; a customer's M-Pesa message has to be matched manually to a booking. | L |
+| No live M-Pesa / Daraja integration | A Daraja-shaped simulation records STK attempts and callbacks, including duplicate and failed callbacks; production still needs Safaricom credentials and a public callback URL. | L |
 | No automated refunds | Tied to the refund workflow above. | M |
 | No orphaned-upload cleanup | An image uploaded and then abandoned before saving stays in Cloudinary. Saved-image replacements and package deletions are cleaned up. | S |
 | No discount engine | Offers cannot be applied. | M |

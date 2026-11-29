@@ -14,7 +14,7 @@ const dateTimeSchema = (field: string) =>
 
 const paidAtSchema = dateTimeSchema("paidAt");
 
-const moneyAmountSchema = z
+export const moneyAmountSchema = z
   .number()
   .positive()
   .max(99_999_999.99)

@@ -7,6 +7,7 @@ import {
   Printer,
   ReceiptText,
   RotateCcw,
+  Smartphone,
   Trash2,
 } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -14,13 +15,18 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   useBookingPayments,
   useDeletePayment,
+  useMpesaStkPush,
   useRecordPayment,
   useRefundPayment,
+  useSimulateMpesaCallback,
   useUpdatePayment,
 } from "../../../hooks/use-admin-payments";
 import type { AdminBookingDetail } from "../../../lib/admin-bookings";
 import type {
   BookingPaymentSummary,
+  MpesaRequestFormValues,
+  MpesaSimulationOutcome,
+  MpesaStkPushResponse,
   PaymentEditFormValues,
   PaymentFormValues,
   PaymentMutationResult,
@@ -28,8 +34,11 @@ import type {
   RefundFormValues,
 } from "../../../lib/admin-payments";
 import {
+  emptyMpesaRequest,
   emptyPaymentForm,
   emptyRefundForm,
+  mpesaRequestPayload,
+  mpesaRequestSchema,
   paymentEditSchema,
   paymentEditToForm,
   paymentFormSchema,
@@ -70,6 +79,7 @@ export function PaymentsPanel({ booking }: { booking: AdminBookingDetail }) {
   const payments = useBookingPayments(booking.id);
   const remove = useDeletePayment();
   const [recording, setRecording] = useState(false);
+  const [requestingMpesa, setRequestingMpesa] = useState(false);
   const [editing, setEditing] = useState<PaymentRow | null>(null);
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
   const [deleting, setDeleting] = useState<PaymentRow | null>(null);
@@ -124,17 +134,29 @@ export function PaymentsPanel({ booking }: { booking: AdminBookingDetail }) {
             from the server.
           </p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setRecording(true)}
-          disabled={!canRecord}
-          title={canRecord ? undefined : "The booking has no outstanding balance"}
-          className="shrink-0 self-start"
-        >
-          <Plus aria-hidden="true" className="size-4" />
-          Record payment
-        </Button>
+        <div className="flex shrink-0 flex-wrap gap-2 self-start">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setRequestingMpesa(true)}
+            disabled={!canRecord}
+            title={canRecord ? undefined : "The booking has no outstanding balance"}
+          >
+            <Smartphone aria-hidden="true" className="size-4" />
+            Request M-Pesa
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setRecording(true)}
+            disabled={!canRecord}
+            title={canRecord ? undefined : "The booking has no outstanding balance"}
+          >
+            <Plus aria-hidden="true" className="size-4" />
+            Record payment
+          </Button>
+        </div>
       </div>
 
       <div className="mt-4 grid grid-cols-3 divide-x divide-slate-200 rounded-xl bg-slate-50 py-2.5 ring-1 ring-slate-100">
@@ -470,6 +492,19 @@ export function PaymentsPanel({ booking }: { booking: AdminBookingDetail }) {
         />
       ) : null}
 
+      {requestingMpesa ? (
+        <MpesaRequestDialog
+          booking={booking}
+          amountDue={amountDue}
+          onCompleted={(result) => {
+            if (result.payment.status === "PAID") {
+              setReceipt({ payment: result.payment, summary: result.booking });
+            }
+          }}
+          onClose={() => setRequestingMpesa(false)}
+        />
+      ) : null}
+
       {editing ? (
         <EditPaymentDialog
           payment={editing}
@@ -765,6 +800,263 @@ function RecordPaymentDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MpesaRequestDialog({
+  booking,
+  amountDue,
+  onCompleted,
+  onClose,
+}: {
+  booking: AdminBookingDetail;
+  amountDue: string;
+  onCompleted: (result: PaymentMutationResult) => void;
+  onClose: () => void;
+}) {
+  const [values, setValues] = useState<MpesaRequestFormValues>(() =>
+    emptyMpesaRequest(amountDue, booking.customer.phone),
+  );
+  const [errors, setErrors] = useState<Partial<Record<keyof MpesaRequestFormValues, string>>>({});
+  const [request, setRequest] = useState<MpesaStkPushResponse | null>(null);
+  const stkPush = useMpesaStkPush();
+  const simulate = useSimulateMpesaCallback();
+  const pendingSubmission = useRef<{ key: string; signature: string } | null>(null);
+
+  function setField<K extends keyof MpesaRequestFormValues>(
+    field: K,
+    value: MpesaRequestFormValues[K],
+  ) {
+    setValues((current) => ({ ...current, [field]: value }));
+    setErrors((current) => ({ ...current, [field]: undefined }));
+    if (stkPush.error) {
+      stkPush.reset();
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsed = mpesaRequestSchema.safeParse(values);
+    if (!parsed.success) {
+      setErrors(fieldErrors<MpesaRequestFormValues>(parsed.error));
+      return;
+    }
+    if (Number(parsed.data.amount) > Number(amountDue)) {
+      setErrors({
+        amount: `M-Pesa cannot request more than the remaining balance of ${formatMoney(
+          amountDue,
+          booking.currency,
+        )}`,
+      });
+      return;
+    }
+
+    const payload = mpesaRequestPayload(parsed.data);
+    const signature = JSON.stringify(payload);
+    const idempotencyKey =
+      pendingSubmission.current?.signature === signature
+        ? pendingSubmission.current.key
+        : newIdempotencyKey();
+    pendingSubmission.current = { key: idempotencyKey, signature };
+
+    stkPush.mutate(
+      { bookingId: booking.id, ...payload, idempotencyKey },
+      {
+        onSuccess: (response) => {
+          setRequest(response);
+          toast.success("M-Pesa request sent", {
+            description: `Ask ${booking.customer.name} to enter their M-Pesa PIN for ${formatMoney(
+              payload.amount.toFixed(2),
+              booking.currency,
+            )}.`,
+          });
+        },
+      },
+    );
+  }
+
+  function settle(outcome: MpesaSimulationOutcome) {
+    if (!request) {
+      return;
+    }
+
+    simulate.mutate(
+      { checkoutRequestId: request.CheckoutRequestID, outcome },
+      {
+        onSuccess: (result) => {
+          toast.success(
+            result.payment.status === "PAID" ? "M-Pesa payment received" : "M-Pesa request failed",
+            {
+              description:
+                result.payment.status === "PAID"
+                  ? `${formatMoney(result.payment.amount, booking.currency)} settled. Balance due ${formatMoney(
+                      result.booking.amountDue,
+                      booking.currency,
+                    )}.`
+                  : `The pending payment was marked failed. Balance due ${formatMoney(
+                      result.booking.amountDue,
+                      booking.currency,
+                    )}.`,
+            },
+          );
+          onCompleted(result);
+          onClose();
+        },
+      },
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Request M-Pesa · {booking.code}</DialogTitle>
+          <DialogDescription>
+            Sends a Daraja-shaped STK push. The payment stays pending until the callback settles it;
+            this environment can simulate that callback below.
+          </DialogDescription>
+        </DialogHeader>
+
+        {stkPush.error ? <PaymentError error={stkPush.error} /> : null}
+        {simulate.error ? <PaymentError error={simulate.error} /> : null}
+
+        {request ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-brand-100 bg-brand-50/60 p-4">
+              <p className="flex items-center gap-2 text-sm font-semibold text-brand-900">
+                <Smartphone aria-hidden="true" className="size-4" />
+                Waiting for customer confirmation
+              </p>
+              <dl className="mt-3 space-y-2 text-xs">
+                <div>
+                  <dt className="text-slate-500">Checkout request</dt>
+                  <dd className="mt-0.5 break-all font-mono text-slate-800">
+                    {request.CheckoutRequestID}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Merchant request</dt>
+                  <dd className="mt-0.5 break-all font-mono text-slate-800">
+                    {request.MerchantRequestID}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Provider response</dt>
+                  <dd className="mt-0.5 text-slate-800">{request.CustomerMessage}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                Simulation controls
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-900/80">
+                In production these disappear; Safaricom sends the same callback envelope to the
+                server instead.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => settle("SUCCESS")}
+                  disabled={simulate.isPending}
+                >
+                  {simulate.isPending ? (
+                    <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                  ) : null}
+                  Simulate success
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => settle("FAILED")}
+                  disabled={simulate.isPending}
+                >
+                  Simulate failure
+                </Button>
+              </div>
+            </div>
+
+            <DialogFooter className="border-t border-slate-100 pt-4">
+              <Button type="button" variant="outline" onClick={onClose}>
+                Close
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="space-y-4" noValidate>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <PaymentField
+                id="mpesa-amount"
+                label="Amount to request"
+                required
+                error={errors.amount}
+                hint={`Maximum remaining balance: ${formatMoney(amountDue, booking.currency)}`}
+              >
+                <Input
+                  id="mpesa-amount"
+                  inputMode="decimal"
+                  value={values.amount}
+                  onChange={(event) => setField("amount", event.target.value)}
+                  placeholder="0.00"
+                  autoFocus
+                  aria-invalid={Boolean(errors.amount)}
+                  aria-describedby={errors.amount ? "mpesa-amount-error" : undefined}
+                />
+              </PaymentField>
+
+              <PaymentField
+                id="mpesa-phone"
+                label="M-Pesa phone"
+                required
+                error={errors.phone}
+                hint="A Kenyan number: 07…, 01… or +254…"
+              >
+                <Input
+                  id="mpesa-phone"
+                  inputMode="tel"
+                  value={values.phone}
+                  onChange={(event) => setField("phone", event.target.value)}
+                  placeholder="07XX XXX XXX"
+                  aria-invalid={Boolean(errors.phone)}
+                  aria-describedby={errors.phone ? "mpesa-phone-error" : undefined}
+                />
+              </PaymentField>
+            </div>
+
+            <DialogFooter className="border-t border-slate-100 pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                disabled={stkPush.isPending}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={stkPush.isPending} aria-busy={stkPush.isPending}>
+                {stkPush.isPending ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                    Sending request…
+                  </>
+                ) : (
+                  "Send STK push"
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

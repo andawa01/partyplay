@@ -5,6 +5,7 @@ import * as bookings from "../controllers/bookings";
 import * as categories from "../controllers/categories";
 import * as dashboard from "../controllers/dashboard";
 import * as equipment from "../controllers/equipment";
+import * as mpesa from "../controllers/mpesa";
 import * as offers from "../controllers/offers";
 import * as packages from "../controllers/packages";
 import * as payments from "../controllers/payments";
@@ -85,9 +86,11 @@ router.post("/bookings/:id/availability", asyncHandler(bookings.checkBookingAvai
 
 router.post("/bookings/:id/payments", manager, asyncHandler(payments.createPayment));
 router.get("/bookings/:id/payments", manager, asyncHandler(payments.listPayments));
+router.post("/bookings/:id/payments/mpesa/stkpush", manager, asyncHandler(mpesa.stkPush));
 router.patch("/payments/:id", manager, asyncHandler(payments.updatePayment));
 router.delete("/payments/:id", manager, asyncHandler(payments.deletePayment));
 router.post("/payments/:id/refunds", manager, asyncHandler(payments.refundPayment));
+router.post("/payments/mpesa/simulate", manager, asyncHandler(mpesa.simulateCallback));
 
 router.get("/dashboard", asyncHandler(dashboard.getDashboard));
 

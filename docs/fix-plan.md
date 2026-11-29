@@ -48,11 +48,12 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ## 2. Phase 1 — Security envelope (start here)
 
+**Status:** DONE — merged in PR #45.
 **Goal:** make the current admin surface safe to expose before adding features.
 
 ### P1-01 — CSRF protection on mutating routes
 
-- **Status:** READY · **Effort:** M · **Depends on:** D2
+- **Status:** DONE · **Effort:** M · **Depends on:** D2
 - **Files:** new `server/src/middleware/csrf.ts`; `server/src/app.ts`; `server/src/controllers/auth.ts`; client request layer.
 - **Work:**
   - Issue a per-session CSRF token on login; return it in a readable cookie or response body.
@@ -68,7 +69,7 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ### P1-02 — Per-account login lockout
 
-- **Status:** READY · **Effort:** M · **Depends on:** none
+- **Status:** DONE · **Effort:** M · **Depends on:** none
 - **Files:** `server/prisma/schema.prisma`; new migration; `server/src/services/auth.ts`; `server/src/controllers/auth.ts`.
 - **Work:**
   - Add `failedLoginAttempts`, `lastFailedLoginAt`, `lockedUntil` to `Admin`.
@@ -85,7 +86,7 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ### P1-03 — Session revocation and credential hygiene
 
-- **Status:** READY · **Effort:** S–M · **Depends on:** none
+- **Status:** DONE · **Effort:** S–M · **Depends on:** none
 - **Files:** `server/src/services/auth.ts`; `server/src/controllers/auth.ts`; `server/src/seed.ts`; `server/.env.example`; `.env.production.example`; `server/src/scripts/create-admin.ts`.
 - **Work:**
   - Bump `Admin.sessionVersion` in `changePassword`, not only in `resetPassword`.
@@ -100,7 +101,7 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ### P1-04 — Admin throttling and security headers
 
-- **Status:** READY · **Effort:** S · **Depends on:** none
+- **Status:** DONE · **Effort:** S · **Depends on:** none
 - **Files:** `server/src/routes/admin.ts`; `server/src/app.ts`; `Caddyfile`; optionally `server/package.json` (Helmet).
 - **Work:**
   - Add a general admin rate limit (for example 300 requests per 15 minutes per IP/session) on top of route-specific limits.
@@ -113,7 +114,7 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ### P1-05 — Auth event audit
 
-- **Status:** READY · **Effort:** M · **Depends on:** P1-02
+- **Status:** DONE · **Effort:** M · **Depends on:** P1-02
 - **Files:** `server/prisma/schema.prisma`; new migration; new `server/src/services/audit.ts`; `server/src/services/auth.ts`.
 - **Work:**
   - Add a generic `AuditLog` model: actor id, action, entity type/id, IP, user agent, metadata JSON, created timestamp.
@@ -126,7 +127,7 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ### P1-06 — Phone normalisation
 
-- **Status:** READY · **Effort:** S · **Depends on:** none
+- **Status:** DONE · **Effort:** S · **Depends on:** none
 - **Files:** `server/src/schemas/common.ts`; `server/src/services/bookings.ts`; migrations if stored format changes.
 - **Work:**
   - Accept `07XXXXXXXX`, `01XXXXXXXX`, `+2547XXXXXXXX`, `2547XXXXXXXX` and normalise to one stored format.
@@ -143,12 +144,13 @@ These are the only true blockers. Everything else can be sequenced without an an
 
 ## 3. Phase 2 — Money and M-Pesa
 
+**Status:** DONE — Daraja-shaped simulation and payment audit shipped; real Daraja credentials remain a deployment task.
 **Goal:** make the payment record honest and make the simulated callback survivable when
 swapped for Daraja.
 
 ### P2-01 — Payment schema for a real provider
 
-- **Status:** READY (simulation assumption) · **Effort:** M · **Depends on:** D1
+- **Status:** DONE · **Effort:** M · **Depends on:** D1
 - **Files:** `server/prisma/schema.prisma`; new migration; `server/src/services/payments.ts`; `server/src/schemas/payments.ts`.
 - **Work:**
   - Add `payerPhone`, `checkoutRequestId`, `merchantRequestId`, `resultCode`, `resultDesc`, `mpesaReceiptNumber`, `rawCallback` (JSON) and timestamps to `Payment`, or a child `PaymentAttempt` table.
@@ -161,10 +163,10 @@ swapped for Daraja.
 
 ### P2-02 — Daraja-shaped simulation
 
-- **Status:** READY · **Effort:** L · **Depends on:** P2-01
+- **Status:** DONE · **Effort:** L · **Depends on:** P2-01
 - **Files:** new `server/src/services/mpesa.ts`; new `server/src/controllers/mpesa.ts`; routes; `server/src/app.ts`; env example.
 - **Work:**
-  - `POST /api/payments/mpesa/stkpush` (admin or booking-capability scoped): validates phone/amount, creates a PENDING payment and returns a Daraja-shaped response with `CheckoutRequestID`.
+  - `POST /api/admin/bookings/:id/payments/mpesa/stkpush` (admin scoped): validates phone/amount, creates a PENDING payment and returns a Daraja-shaped response with `CheckoutRequestID`.
   - `POST /api/payments/mpesa/callback`: accepts the real callback envelope (`Body.stkCallback` with `CheckoutRequestID`, `ResultCode`, `ResultDesc`, `CallbackMetadata.Item` entries for `MpesaReceiptNumber`, `Amount`, `PhoneNumber`).
   - The simulation writes exactly that shape internally, not a simplified custom object.
   - Callback handling updates the payment to PAID/FAILED and recomputes `Booking.paidAmount` inside one transaction.
@@ -178,7 +180,7 @@ swapped for Daraja.
 
 ### P2-03 — Idempotency keys
 
-- **Status:** READY · **Effort:** M · **Depends on:** none
+- **Status:** DONE · **Effort:** M · **Depends on:** none
 - **Files:** new `IdempotencyKey` model + migration; new middleware/service; `server/src/routes/bookings.ts`; payment create route.
 - **Work:**
   - Accept `Idempotency-Key` on booking creation and payment creation.
@@ -193,7 +195,7 @@ swapped for Daraja.
 
 ### P2-04 — Payment mutation audit
 
-- **Status:** READY · **Effort:** S · **Depends on:** P1-05
+- **Status:** DONE · **Effort:** S · **Depends on:** P1-05
 - **Files:** `server/src/services/payments.ts`; `server/src/services/audit.ts`.
 - **Work:**
   - Record actor, action, before/after for payment create, update and delete.
@@ -204,7 +206,7 @@ swapped for Daraja.
 
 ### P2-05 — Refund actor and reason completeness
 
-- **Status:** READY · **Effort:** S
+- **Status:** DONE · **Effort:** S
 - **Files:** `server/src/services/payments.ts`; schema if a `reasonCode` is wanted.
 - **Work:** verify every refund path records `refundedById`, `reason`, `reference` and timestamp; add an audit row as well as the immutable refund row.
 - **Acceptance:** refund history can answer who, when, why and how much without joining optional relations.
