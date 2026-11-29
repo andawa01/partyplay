@@ -7,6 +7,8 @@ const MIN_SECRET_LENGTH = 32;
 const DEFAULT_SESSION_HOURS = 12;
 
 export const SESSION_COOKIE_NAME = "pt_sess";
+export const CSRF_COOKIE_NAME = "pp_csrf";
+export const CSRF_HEADER_NAME = "x-csrf-token";
 
 function readJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
@@ -40,6 +42,17 @@ export const authConfig = {
 /** Shared by `res.cookie()` and `res.clearCookie()` so both agree on scope. */
 export const sessionCookieOptions = {
   httpOnly: true,
+  sameSite: "lax",
+  secure: authConfig.isProduction,
+  path: "/",
+} as const;
+
+/**
+ * Double-submit token. The value must be readable by the SPA, so it is deliberately not
+ * HttpOnly; the session cookie is the credential and this cookie is only the verifier.
+ */
+export const csrfCookieOptions = {
+  httpOnly: false,
   sameSite: "lax",
   secure: authConfig.isProduction,
   path: "/",

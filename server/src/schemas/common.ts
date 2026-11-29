@@ -1,10 +1,25 @@
 import { z } from "zod";
 
-/** Kenyan numbers are stored in local format, exactly 10 digits (e.g. 0712345678). */
+import { normalizeKenyanPhone } from "../lib/phone";
+
+/**
+ * Accepts the forms a Kenyan customer actually types and stores the local 10-digit
+ * form. The message is deliberately explicit because the previous rule rejected +254.
+ */
+export const PHONE_ERROR = "Enter a Kenyan phone number as 07…, 01… or +254…";
+
 export const phoneSchema = z
   .string()
   .trim()
-  .regex(/^\d{10}$/, "Phone number must be exactly 10 digits");
+  .max(24, PHONE_ERROR)
+  .transform((value, ctx) => {
+    const normalized = normalizeKenyanPhone(value);
+    if (!normalized) {
+      ctx.addIssue({ code: "custom", message: PHONE_ERROR });
+      return z.NEVER;
+    }
+    return normalized;
+  });
 
 /** Trim and normalise email addresses before they reach a unique database column. */
 export const emailSchema = z

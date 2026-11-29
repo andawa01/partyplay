@@ -32,6 +32,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+const CSRF_COOKIE = "pp_csrf";
+const CSRF_HEADER = "X-CSRF-Token";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** Double-submit token: the server matches this header against the pp_csrf cookie. */
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const prefix = `${name}=`;
+  const entry = document.cookie.split("; ").find((cookie) => cookie.startsWith(prefix));
+  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null;
+}
+
 async function parseBody(response: Response): Promise<unknown> {
   if (response.status === 204) {
     return null;
@@ -54,6 +68,12 @@ export async function apiFetch<T, M = ApiMeta>(
   const headers = new Headers(init?.headers);
   if (init?.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
+  if (UNSAFE_METHODS.has((init?.method ?? "GET").toUpperCase()) && !headers.has(CSRF_HEADER)) {
+    const token = readCookie(CSRF_COOKIE);
+    if (token) {
+      headers.set(CSRF_HEADER, token);
+    }
   }
 
   const response = await fetch(path, {
