@@ -76,11 +76,44 @@ export async function apiFetch<T, M = ApiMeta>(
     }
   }
 
-  const response = await fetch(path, {
+  let response = await fetch(path, {
     ...init,
     headers,
     credentials: init?.credentials ?? "include",
   });
+
+  // A tab can outlive the CSRF cookie (cleared cookie, older session, restart). If the
+  // server rejects the pair, bootstrap a fresh token with a safe GET and retry once.
+  if (response.status === 403) {
+    const rejected = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as { code?: string } | null;
+    if (rejected?.code === "CSRF_INVALID") {
+      await fetch("/api/auth/me", { credentials: "include" }).catch(() => undefined);
+      const retryToken = readCookie(CSRF_COOKIE);
+      if (retryToken) {
+        headers.set(CSRF_HEADER, retryToken);
+        response = await fetch(path, {
+          ...init,
+          headers,
+          credentials: init?.credentials ?? "include",
+        });
+      }
+    }
+  }
+
+  if (
+    response.status === 401 &&
+    !path.startsWith("/api/auth/login") &&
+    !path.startsWith("/api/auth/me") &&
+    typeof window !== "undefined"
+  ) {
+    // A session can be revoked remotely (password change, disabled account). Let the
+    // admin shell drop cached data and re-check the session instead of showing an
+    // isolated error on whichever request happened to be in flight.
+    window.dispatchEvent(new Event("partyplay:unauthorized"));
+  }
 
   const body = await parseBody(response);
 

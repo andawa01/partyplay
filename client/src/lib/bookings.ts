@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { isValidCalendarDate } from "./dates";
+import { KENYAN_PHONE_ERROR, normalizeKenyanPhone } from "./phone";
 
 export interface BookingPackageLine {
   packageId: string;
@@ -129,7 +130,15 @@ export const bookingDetailsSchema = z
     phone: z
       .string()
       .trim()
-      .regex(/^\d{10}$/, "Enter exactly 10 digits, e.g. 0712345678"),
+      .max(24, KENYAN_PHONE_ERROR)
+      .transform((value, ctx) => {
+        const normalized = normalizeKenyanPhone(value);
+        if (!normalized) {
+          ctx.addIssue({ code: "custom", message: KENYAN_PHONE_ERROR });
+          return z.NEVER;
+        }
+        return normalized;
+      }),
     email: z
       .string()
       .trim()
