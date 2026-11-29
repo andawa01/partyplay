@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 
+import { adminIdFromRequest, auditContextFromRequest } from "../lib/request-context";
 import { equipmentListQuerySchema } from "../schemas/catalogue";
 import { idParamsSchema, slugParamsSchema } from "../schemas/common";
 import {
@@ -31,23 +32,47 @@ export async function getAdminEquipment(req: Request, res: Response): Promise<vo
 
 export async function createEquipment(req: Request, res: Response): Promise<void> {
   const input = createEquipmentSchema.parse(req.body);
-  res.status(201).json({ data: await equipment.createEquipment(input) });
+  res.status(201).json({
+    data: await equipment.createEquipment(
+      input,
+      adminIdFromRequest(req),
+      auditContextFromRequest(req),
+    ),
+  });
 }
 
 export async function updateEquipment(req: Request, res: Response): Promise<void> {
   const { id } = idParamsSchema.parse(req.params);
   const input = updateEquipmentSchema.parse(req.body);
-  res.json({ data: await equipment.updateEquipmentById(id, input) });
+  res.json({
+    data: await equipment.updateEquipmentById(
+      id,
+      input,
+      adminIdFromRequest(req),
+      auditContextFromRequest(req),
+    ),
+  });
 }
 
 export async function deactivateEquipment(req: Request, res: Response): Promise<void> {
   const { id } = idParamsSchema.parse(req.params);
-  await equipment.deactivateEquipmentById(id);
+  await equipment.deactivateEquipmentById(
+    id,
+    adminIdFromRequest(req),
+    auditContextFromRequest(req),
+  );
   res.status(204).send();
 }
 
 export async function setInventory(req: Request, res: Response): Promise<void> {
   const { id } = idParamsSchema.parse(req.params);
   const { total } = inventorySchema.parse(req.body);
-  res.json({ data: await equipment.setInventoryTotal(id, total) });
+  res.json({
+    data: await equipment.setInventoryTotal(
+      id,
+      total,
+      adminIdFromRequest(req),
+      auditContextFromRequest(req),
+    ),
+  });
 }

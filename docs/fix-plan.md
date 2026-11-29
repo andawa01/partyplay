@@ -281,7 +281,7 @@ swapped for Daraja.
 **Status:** READY · **Effort:** S–M. Pick one success shape (`{ data, meta? }`) and apply it to the remaining outliers; keep the existing error envelope.
 
 ### P4-06 — Catalogue/settings audit
-**Status:** READY · **Effort:** S · **Depends on:** P1-05. Record price, package, blackout and settings changes with actor and before/after.
+**Status:** DONE · **Effort:** S · **Depends on:** P1-05. Equipment, package, offer, blackout and settings changes record the actor and before/after snapshots.
 
 ---
 

@@ -3,6 +3,8 @@ import type { Prisma } from "@prisma/client";
 import { db } from "../config/db";
 import { notFound } from "../lib/api-error";
 import type { UpdateSettingsInput } from "../schemas/settings";
+import type { AuditContext } from "./audit";
+import { auditCatalogueChange, settingsAuditSnapshot } from "./catalogue-audit";
 
 /**
  * One owner means one settings row. Only customer-facing fields are selected: `id`,
@@ -71,11 +73,32 @@ export async function getAdminSettings() {
   return settings;
 }
 
-export async function updateSettings(adminId: string, input: UpdateSettingsInput) {
-  return db.siteSetting.upsert({
+export async function updateSettings(
+  adminId: string,
+  input: UpdateSettingsInput,
+  auditContext: AuditContext = {},
+) {
+  const before = await db.siteSetting.findUnique({
+    where: { adminId },
+    select: adminSettingsFields,
+  });
+
+  const settings = await db.siteSetting.upsert({
     where: { adminId },
     update: input,
     create: { adminId, ...input },
     select: adminSettingsFields,
   });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "settings.updated",
+    entityType: "SiteSetting",
+    entityId: settings.id,
+    before: before ? settingsAuditSnapshot(before) : null,
+    after: settingsAuditSnapshot(settings),
+    context: auditContext,
+  });
+
+  return settings;
 }

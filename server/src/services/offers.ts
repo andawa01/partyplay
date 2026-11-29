@@ -4,6 +4,8 @@ import { db } from "../config/db";
 import { badRequest, notFound } from "../lib/api-error";
 import { money } from "../lib/money";
 import type { CreateOfferInput, UpdateOfferInput } from "../schemas/offers";
+import type { AuditContext } from "./audit";
+import { auditCatalogueChange, offerAuditSnapshot } from "./catalogue-audit";
 
 const offerFields = {
   id: true,
@@ -111,7 +113,11 @@ export async function getAdminOfferById(id: string) {
   return toAdminOffer(offer);
 }
 
-export async function createOffer(input: CreateOfferInput) {
+export async function createOffer(
+  input: CreateOfferInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   assertOfferRules({
     ...input,
     appliesToId: input.appliesToId ?? null,
@@ -120,14 +126,32 @@ export async function createOffer(input: CreateOfferInput) {
   });
 
   const created = await db.offer.create({ data: input, select: { id: true } });
-  return getAdminOfferById(created.id);
+  const result = await getAdminOfferById(created.id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.created",
+    entityType: "Offer",
+    entityId: created.id,
+    before: null,
+    after: await offerAuditSnapshot(created.id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
-export async function updateOfferById(id: string, input: UpdateOfferInput) {
+export async function updateOfferById(
+  id: string,
+  input: UpdateOfferInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const existing = await db.offer.findUnique({ where: { id }, select: offerFields });
   if (!existing) {
     throw notFound(`Offer "${id}" was not found`);
   }
+  const before = await offerAuditSnapshot(id);
 
   assertOfferRules({
     discountType: input.discountType ?? existing.discountType,
@@ -139,13 +163,41 @@ export async function updateOfferById(id: string, input: UpdateOfferInput) {
   });
 
   await db.offer.update({ where: { id }, data: input });
-  return getAdminOfferById(id);
+  const result = await getAdminOfferById(id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.updated",
+    entityType: "Offer",
+    entityId: id,
+    before,
+    after: await offerAuditSnapshot(id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
-export async function deleteOfferById(id: string): Promise<void> {
+export async function deleteOfferById(
+  id: string,
+  adminId: string,
+  auditContext: AuditContext = {},
+): Promise<void> {
   const existing = await db.offer.findUnique({ where: { id }, select: { id: true } });
   if (!existing) {
     throw notFound(`Offer "${id}" was not found`);
   }
+
+  const before = await offerAuditSnapshot(id);
   await db.offer.delete({ where: { id } });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.deleted",
+    entityType: "Offer",
+    entityId: id,
+    before,
+    after: null,
+    context: auditContext,
+  });
 }

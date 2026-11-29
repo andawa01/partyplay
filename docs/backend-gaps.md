@@ -122,7 +122,7 @@ single business (no separate tenant), which is correct for this deployment.
 | No two-factor authentication | One password protects all customer and payment data. | Medium | M |
 | Admin routes are unthrottled | Only login and public booking routes are limited. A stolen session can be used at full speed. | Low | S |
 | No security headers | No Helmet/CSP; HTTPS and header hardening are assumed to be the proxy's job but nothing in the repo states or enforces it. | Medium | S |
-| No audit log for catalogue or settings changes | Prices can be changed with no record of who changed them or when. | Medium | S |
+| ~~No audit log for catalogue or settings changes~~ | **Done:** equipment, package, offer, blackout and settings writes record the actor plus before/after snapshots. | — | — |
 
 ---
 
