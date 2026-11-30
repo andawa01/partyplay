@@ -2,7 +2,7 @@
 
 **Version:** 1.0
 **Date:** 13 November 2026
-**Status:** Phase 2 complete for the database; this plan covers Phase 3 (backend) and Phase 4 (client)
+**Status:** historical delivery plan — F1–F16, client milestones C1–C11, O1/T1/T2 and the Phase 1–4 remediation are implemented. The ledger in §12 is the record; remaining work is tracked in `backend-gaps.md`.
 **Source of requirements:** `PARTYPLAY — Requirements and MVP Scope v1.2`
 **Companion docs:** `docs/database-spec.md` (schema, ERD, constraints)
 
@@ -194,7 +194,8 @@ All env reads go through `process.env` in one place per concern; new keys are ad
 
 These are open questions where the schema and the requirements document disagree. Each
 has a **recommended default**; building starts with the default unless the owner says
-otherwise. D1–D3 change the schema and must be settled before F6.
+otherwise. D1–D3 change the schema and must be settled before F6. These D-numbers are
+local to this plan; `fix-plan.md` uses its own D1–D6 for the remediation decisions.
 
 | # | Question | Recommended default | Cost if deferred |
 |---|---|---|---|
@@ -202,12 +203,12 @@ otherwise. D1–D3 change the schema and must be settled before F6.
 | **D2** | Requirements want a *payment status* on the booking (Unpaid / Partially Paid / Paid); the schema has per-payment `Payment.status` and a `Booking.paidAmount`, but no booking-level payment status. | **Derive it**: `paidAmount == 0` → `UNPAID`; `0 < paidAmount < totalAmount` → `PARTIALLY_PAID`; `paidAmount >= totalAmount` → `PAID`. Computed in `services/payments.ts`, never stored, no drift possible. | A stored column needs manual sync on every payment and refund |
 | **D3** | `Equipment` has `pricePerDay`, `pricePerWeek` and `flatPrice` with no rule for which applies. | Add `pricingMode` enum `PER_DAY \| FLAT` in migration 5; `PER_DAY` uses `pricePerDay × days × qty`, `FLAT` uses `flatPrice × qty` once. `pricePerWeek` stays unused in the MVP. | Ambiguous totals in the first booking we create |
 | **D4** | Requirements require a *delivery or collection* choice per booking; the schema only has address fields. | Add `FulfilmentMethod` enum `DELIVERY \| COLLECTION` + `fulfilmentMethod` on `Booking` (migration 5, default `COLLECTION`). `DELIVERY` requires `dropoffAddress`; `COLLECTION` requires `pickupAddress` (app-enforced, zod conditional). | Booking form has nowhere to store the choice |
-| **D5** | Package `minQuantity`/`maxQuantity` are guest counts, but `Booking` has no guest count. | Leave the columns informational in the MVP; do not validate them. Add `guestCount Int?` when the owner asks for a real guest limit. | None — no wrong behaviour, just unenforced metadata |
-| **D6** | `Offer` has no FK on `appliesToId` and no discount engine. | Offers are **display-only** in the MVP. `discountAmount` is entered by the owner when confirming, and is an explicit recorded adjustment (requirement §7). No automatic discount logic until after launch. | A discount engine is a feature of its own; skipping it keeps pricing honest |
+| **D5** | Package `minQuantity`/`maxQuantity` are guest counts, but `Booking` has no guest count. | **Superseded in P3-04:** `Booking.guestCount` was added and the package range is enforced. | Originally no wrong behaviour, just unenforced metadata |
+| **D6** | `Offer` has no FK on `appliesToId` and no discount engine. | **Superseded in P3-05:** promo codes, server-side pricing and redemption caps are implemented. (This plan's D6 is unrelated to fix-plan D6, which covers API versioning.) | A discount engine is a feature of its own; it was built after the booking rules |
 | **D7** | Requirements make customer phone mandatory; `Customer.phone` is nullable. | Enforce in zod (`phone` required, exactly 10 digits). Leave the column nullable so admin-created walk-in customers are still possible. | Weak |
 
 **Shipping alongside D1/D3/D4 as migration 5 (`booking_domain_fixes`)**: status enum
-rename, `pricingMode`, `fulfilmentMethod`, `Booking.guestCount` omitted per D5.
+rename, `pricingMode`, `fulfilmentMethod`. `Booking.guestCount` was added later in Phase 3.
 
 ---
 
@@ -870,13 +871,16 @@ the last unit and assert `[201, 409]`.
 
 ## 11. Deferred — explicitly out of scope
 
+**Current note:** the discount engine and guest-count deferrals below were closed by
+P3-04/P3-05. The rest still applies. See `backend-gaps.md` for the live boundary.
+
 | Item | Why |
 |---|---|
 | WhatsApp / SMS notifications | Email notifications are done (F15); the owner still calls customers who give no email |
 | M-Pesa Daraja integration, automated refunds | MVP records payments by hand |
 | Customer accounts | Guest booking, no customer login |
-| Discount engine for offers | D6 — offers are display-only |
-| Guest-count enforcement (package min/max) | D5 |
+| ~~Discount engine for offers~~ | **Done in P3-05** — promo codes and redemption caps |
+| ~~Guest-count enforcement (package min/max)~~ | **Done in P3-04** |
 | `pricePerWeek` | D3 — no weekly pricing in MVP |
 | Driver dispatch/tracking, live chat, loyalty, analytics | Requirements §8 |
 | Automated test suite beyond pricing/availability/transitions | Added when those rules need regression cover |
@@ -929,9 +933,9 @@ the last unit and assert `[201, 409]`.
 |---|---|
 | System architecture and component boundaries | §3 |
 | Database entity relationship design | `database-spec.md` §3–§4 |
-| PostgreSQL schema and Prisma models | `server/prisma/schema.prisma`, migrations 1–4 |
+| PostgreSQL schema and Prisma models | `server/prisma/schema.prisma`, migrations 1–17 |
 | API endpoint specification | §6 per feature, plus §7 for client consumers |
 | Validation and error-handling conventions | §4.1–§4.3, F1 |
 | Authentication and authorization design | F2 |
 | Transaction and inventory concurrency strategy | §9 |
-| Project setup and initial migration plan | §2, §10; migrations 1–4 applied, migration 5 planned in §5 |
+| Project setup and initial migration plan | §2, §10; migrations 1–17 applied |

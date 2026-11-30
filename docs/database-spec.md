@@ -2,7 +2,7 @@
 
 **Database:** PostgreSQL 17 (`partyplay`)
 **ORM:** Prisma 6 (`server/prisma/schema.prisma`)
-**Status:** reflects the schema *as implemented* on branch `feat/phase-2.2-database-design`, not the earlier conceptual draft.
+**Status:** reflects the schema *as implemented* through Phase 4 on `fix/phase4-platform`. Sections 4.1–4.20 document the Phase 2.2 baseline; §4.21–§4.24 add the models introduced by the Phase 1–3 remediation.
 
 This document is the reference for the PartyPlay data model: entities, field
 constraints, relationships, and the inventory / pricing / payment rules the API
@@ -45,8 +45,12 @@ Out of scope for this document: API shapes, authentication flows, UI.
 | 18 | `EquipmentBlackout` | Date-specific maintenance downtime for an equipment item |
 | 19 | `PaymentRefund` | Money returned against a paid payment |
 | 20 | `BookingEdit` | Audit snapshot of an explicit date/item edit |
+| 21 | `AuditLog` | Append-only auth, payment and catalogue/settings audit trail |
+| 22 | `IdempotencyKey` | Durable replay record for booking and payment creation |
+| 23 | `OfferRedemption` | Per-booking and per-customer promo-code usage |
+| 24 | `BusinessClosure` | Whole-day business closures that block bookings |
 
-Enums: `Role`, `DiscountType`, `OfferAppliesTo`, `BookingStatus`,
+Enums: `Role`, `DiscountType`, `OfferAppliesTo`, `BookingStatus`, `FulfilmentMethod`,
 `StockHoldStatus`, `PaymentMethod`, `PaymentStatus`.
 
 ---
@@ -247,10 +251,14 @@ erDiagram
     }
 ```
 
-`Offer` and `TransportProvider` have no foreign keys. `Offer.appliesToId` is a
-**loose reference** (an equipment or package id depending on `appliesTo`) and is
-*not* protected by a foreign key — deleted equipment leaves dangling offers
-(app-enforced cleanup).
+The diagram shows the Phase 2.2 baseline. The Phase 1–3 additions (`AuditLog`,
+`IdempotencyKey`, `OfferRedemption`, `BusinessClosure`) and the new fields are detailed
+in §4.21–§4.24 and the migration history.
+
+`Offer` and `TransportProvider` themselves have no foreign keys; `OfferRedemption` does
+reference `Offer`. `Offer.appliesToId` remains a **loose reference** (an equipment or
+package id depending on `appliesTo`) and is *not* protected by a foreign key — deleted
+equipment leaves dangling offers (app-enforced cleanup).
 
 ---
 
@@ -281,7 +289,10 @@ see them and will never drop them; add new ones the same way, not in
 | `password` | text | no | — | bcrypt hash, cost 12; at least 8 characters with uppercase, lowercase and a number (app-enforced) |
 | `role` | `Role` | no | `STAFF` | `OWNER`, `ADMIN` or `STAFF` |
 | `isActive` | boolean | no | `true` | A disabled account cannot sign in and is rejected by `requireAdmin` |
-| `sessionVersion` | integer | no | `0` | Bumped by password reset or account changes; JWT `ver` must match |
+| `sessionVersion` | integer | no | `0` | Bumped by password change/reset or account disable; JWT `ver` must match |
+| `failedLoginAttempts` | integer | no | `0` | Consecutive failed logins; reset on success or when the lock window expires |
+| `lastFailedLoginAt` | timestamp(3) | yes | — | Start of the current 15-minute failure window |
+| `lockedUntil` | timestamp(3) | yes | — | Account lock expiry after five failures |
 | `createdAt` | timestamp(3) | no | `now()` | |
 | `updatedAt` | timestamp(3) | no | auto | |
 
@@ -445,6 +456,8 @@ Indexes: unique `(email)`, `(email)`.
 | `dropoffAddress` / `dropoffNotes` | text | yes | — | |
 | `pickupAddress` / `pickupNotes` | text | yes | — | |
 | `holdExpiresAt` | timestamp(3) | yes | — | summary of the pending hold window; authoritative per-item expiry lives on `StockHold.expiresAt` |
+| `guestCount` | integer | yes | — | Required when a package is selected; checked against the package min/max (P3-04) |
+| `rescheduleCount` | integer | no | `0` | Guest reschedules used; capped by the service (P3-03) |
 
 Indexes: `(customerId)`, `(status)`, `(createdById)`, unique `(code)`, and
 `(status, startDate, endDate)` for availability/overlap queries.
@@ -551,13 +564,23 @@ Indexes: `(bookingId)`, `(adminId)`.
 | `providerRef` | text | yes | — | e.g. M-Pesa receipt, not unique |
 | `description` | text | yes | — | |
 | `paidAt` | timestamp(3) | yes | — | null until confirmed |
+| `payerPhone` | text | yes | — | MSISDN used for the STK attempt |
+| `checkoutRequestId` | text | yes | — | **UNIQUE** Daraja checkout id |
+| `merchantRequestId` | text | yes | — | Daraja merchant request id |
+| `resultCode` | integer | yes | — | Daraja callback result |
+| `resultDesc` | text | yes | — | Daraja callback description |
+| `mpesaReceiptNumber` | text | yes | — | **UNIQUE** M-Pesa receipt |
+| `rawCallback` | jsonb | yes | — | Original callback envelope |
+| `callbackReceivedAt` | timestamp(3) | yes | — | When the callback settled the attempt |
 | `createdAt` / `updatedAt` | timestamp(3) | no | `now()` / auto | |
 
-Indexes: `(bookingId)`, `(status)`. Refunds are rows in `PaymentRefund`.
+Indexes: `(bookingId)`, `(status)`, unique `(checkoutRequestId)` and
+`(mpesaReceiptNumber)`. Refunds are rows in `PaymentRefund`.
 
 **App-enforced:** `amount > 0` with at most two decimals; a payment may not exceed the
 booking's outstanding balance. `status` becomes `REFUNDED` when refunds cover the full
-amount; partial refunds leave it `PAID`.
+amount; partial refunds leave it `PAID`. Duplicate callbacks are no-ops; a callback for
+an unknown or already-settled checkout does not create a second payment.
 
 ### 4.15 Offer
 
@@ -576,9 +599,11 @@ Loose promotion container; no foreign keys.
 | `code` | text | yes | — | **UNIQUE**; null = automatic offer |
 | `startsAt` / `endsAt` | timestamp(3) | yes | — | null = open-ended |
 | `isActive` | boolean | no | `true` | |
+| `maxRedemptions` | integer | yes | — | Per-code cap; null = unlimited (P3-05) |
 | `createdAt` / `updatedAt` | timestamp(3) | no | `now()` / auto | |
 
-Indexes: `(appliesTo, appliesToId)`, unique `(code)`.
+Indexes: `(appliesTo, appliesToId)`, unique `(code)`, `(code)` lookup. Redemptions are rows
+in `OfferRedemption`.
 
 **App-enforced:** `PERCENTAGE` requires `discountValue BETWEEN 0 AND 100`;
 `FIXED_AMOUNT` requires `discountValue > 0`; `ONE_EQUIPMENT` / `ONE_PACKAGE`
@@ -611,6 +636,8 @@ require `appliesToId`; other scopes must leave it null.
 | `facebookUrl` / `instagramUrl` / `tiktokUrl` / `xUrl` | text | yes | — | |
 | `defaultDurationDays` | int | no | `1` | used when a booking omits duration |
 | `holdMinutes` | int | no | `120` | pending-request hold window |
+| `minNoticeHours` | int | no | `0` | minimum hours before a booking may start; `0` disables the rule (P3-01) |
+| `sameDayCutoffHour` | int | yes | — | hour after which next-day bookings are blocked (P3-01) |
 | `currency` | text | no | `"KES"` | |
 | `updatedAt` | timestamp(3) | no | auto | |
 
@@ -672,6 +699,84 @@ Indexes: `(bookingId)`, `(adminId)`.
 **App-enforced:** edits are allowed only on `PENDING` / `CONFIRMED` bookings; the new
 selection is availability-checked and repriced from the current catalogue before the
 snapshots are replaced.
+
+### 4.21 AuditLog
+
+Append-only history written by auth, payment and catalogue/settings services. It has no
+FK to `Admin`, deliberately: deleting an account must not erase its actions.
+
+| Field | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | text | no | `uuid()` | PK |
+| `actorType` | text | yes | — | `ADMIN`, `CUSTOMER` or `SYSTEM` |
+| `actorId` | text | yes | — | Plain id, not a FK |
+| `action` | text | no | — | Stable dotted action, e.g. `auth.login.failed`, `payment.deleted` |
+| `entityType` / `entityId` | text | yes | — | Target record, when applicable |
+| `ip` / `userAgent` | text | yes | — | Request context; never stores passwords or tokens |
+| `metadata` | jsonb | yes | — | Action-specific details, including before/after snapshots |
+| `createdAt` | timestamp(3) | no | `now()` | |
+
+Indexes: `(action, createdAt)`, `(actorId, createdAt)`, `(entityType, entityId)`.
+**App-enforced:** append-only. There is no update/delete endpoint; retention removes rows
+after 7 years.
+
+### 4.22 IdempotencyKey
+
+Durable replay record for public booking creation and admin payment recording. A row is
+claimed before the business transaction, then completed or failed with the result.
+
+| Field | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | text | no | `uuid()` | PK |
+| `key` | varchar(128) | no | — | Client `Idempotency-Key` |
+| `scope` | varchar(128) | no | — | Operation namespace, e.g. booking creation |
+| `actorType` / `actorId` | text | yes | — | Admin or guest capability that owns the key |
+| `requestHash` | varchar(64) | no | — | Hash of the canonical request body |
+| `state` | text | no | `IN_PROGRESS` | `IN_PROGRESS`, `COMPLETED` or `FAILED` |
+| `statusCode` | integer | yes | — | Stored response status for replay |
+| `responseBody` | jsonb | yes | — | Stored response body for replay |
+| `completedAt` | timestamp(3) | yes | — | Set when the result is stored |
+| `expiresAt` | timestamp(3) | no | — | 30 days after creation, then retention deletes it |
+| `createdAt` / `updatedAt` | timestamp(3) | no | `now()` / auto | |
+
+Unique `(key, scope)`; indexes `(expiresAt)` and `(state, updatedAt)`.
+**App-enforced:** same key + same body replays the original response; same key + different
+body returns `409 IDEMPOTENCY_CONFLICT`.
+
+### 4.23 OfferRedemption
+
+One row per booking that used a promo code. The two unique keys enforce one redemption
+per booking and one per customer per offer.
+
+| Field | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | text | no | `uuid()` | PK |
+| `offerId` | text | no | — | FK → `Offer.id`, **CASCADE** |
+| `bookingId` | text | no | — | FK → `Booking.id`, **CASCADE**, **UNIQUE** |
+| `customerId` | text | no | — | FK → `Customer.id`, **CASCADE** |
+| `code` | text | no | — | Redeemed code, kept for reporting |
+| `createdAt` | timestamp(3) | no | `now()` | |
+
+Unique `(offerId, customerId)`; indexes `(code)`, `(offerId)`.
+**App-enforced:** the redemption is created in the booking transaction after the offer,
+window, target and per-code cap are rechecked under an offer lock.
+
+### 4.24 BusinessClosure
+
+Whole-day closures (holidays, staff rest days). Any overlap with a booking range makes the
+range unbookable even when every item is free.
+
+| Field | Type | Null | Default | Notes |
+|---|---|---|---|---|
+| `id` | text | no | `uuid()` | PK |
+| `startDate` | date | no | — | First closed day, inclusive |
+| `endDate` | date | no | — | Last closed day, inclusive |
+| `reason` | text | no | — | Required, shown to customers |
+| `createdAt` | timestamp(3) | no | `now()` | |
+
+Indexes: `(startDate, endDate)`.
+**App-enforced:** overlapping closures are rejected; creation and confirmation check the
+range; deleting a closure restores availability without data repair (P3-02).
 
 ---
 
@@ -873,11 +978,12 @@ days, inverted dates and negative stock are rejected with SQLSTATE `23514`.
 
 ### 8.2 Remaining gaps
 
-1. **Stock checks are atomic only inside booking creation.** F6b wraps the check and
-   every write in one `Serializable` transaction and takes a per-equipment
-   `pg_advisory_xact_lock`, so two requests for the last unit cannot both pass.
-   `GET /api/availability` remains advisory; CHECK constraints cannot express
-   "sum of overlapping reservations ≤ total".
+1. **Stock checks are atomic inside stock-consuming transactions.** Booking creation and
+   edits, confirmation and payment transitions wrap the check and writes in a
+   `Serializable` transaction and take per-equipment `pg_advisory_xact_lock`s in sorted
+   order (plus separate booking/payment locks), so concurrent requests cannot both pass
+   for the last unit. `GET /api/availability` remains advisory; CHECK constraints cannot
+   express "sum of overlapping reservations ≤ total".
 2. **Hold expiry — implemented in F7.** Availability and the public lookup expire
    overdue bookings lazily (bounded to the items or code asked about), and
    `jobs/expire-holds.ts` sweeps the rest every `HOLD_SWEEP_INTERVAL_MINUTES`.
@@ -923,6 +1029,14 @@ days, inverted dates and negative stock are rejected with SQLSTATE `23514`.
 | 7 | `20261124115958_add_equipment_blackouts` | `EquipmentBlackout` plus date-order CHECK |
 | 8 | `20261124124910_add_payment_refunds` | `PaymentRefund` plus positive-amount CHECK |
 | 9 | `20261124131532_add_booking_edits` | `BookingEdit` audit snapshots plus date/total CHECKs |
+| 10 | `20261125114506_add_staff_accounts` | `Admin.isActive` for disabling team accounts |
+| 11 | `20261129145552_phase1_security` | Login lockout fields and append-only `AuditLog` |
+| 12 | `20261129152816_add_idempotency_keys` | `IdempotencyKey` with unique `(key, scope)` |
+| 13 | `20261129161000_add_mpesa_payment_fields` | Daraja attempt/callback fields and unique provider ids |
+| 14 | `20261130090335_add_min_notice_fields` | Booking-rule settings and defaults |
+| 15 | `20261130090617_fix_min_notice_default` | Correct `minNoticeHours` default to `0` |
+| 16 | `20261130091200_backfill_min_notice_zero` | Backfill existing settings rows |
+| 17 | `20261130094527_phase3_booking_rules` | Guest count/reschedule, offer caps, `OfferRedemption`, `BusinessClosure` |
 
 Apply with `npm run db:migrate --workspace server` (`prisma migrate dev`).
 Check state with `npx prisma migrate status` from `server/`.

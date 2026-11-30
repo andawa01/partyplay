@@ -1816,7 +1816,12 @@ export async function listAdminBookings(query: AdminBookingListQuery) {
 
   return {
     data: rows.map(toAdminBookingSummary),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 

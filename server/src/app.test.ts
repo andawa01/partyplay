@@ -1288,9 +1288,12 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       expect(freshCookie).toBeTruthy();
 
       const listings: Array<{ path: string; cookie?: string }> = [
+        { path: "/api/equipment?page=1&pageSize=1" },
         { path: "/api/categories?page=1&pageSize=1" },
         { path: "/api/packages?page=1&pageSize=1" },
         { path: "/api/offers?page=1&pageSize=1" },
+        { path: "/api/admin/bookings?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/equipment?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/offers?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/packages?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/transport-providers?page=1&pageSize=1", cookie: freshCookie },
