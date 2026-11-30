@@ -590,6 +590,8 @@ model SiteSetting {
   xUrl                String?
   defaultDurationDays Int      @default(1)
   holdMinutes         Int      @default(120) // pending request expiry
+  minNoticeHours      Int      @default(0) // minimum hours in advance a booking must start (0 = disabled)
+  sameDayCutoffHour   Int?     // hour after which bookings for the next day are blocked
   currency            String   @default("KES")
   updatedAt           DateTime @updatedAt
 

@@ -8,6 +8,7 @@ import { money } from "../lib/money";
 import {
   formatCalendarDate,
   isPastDate,
+  nairobiHour,
   parseCalendarDate,
   rentalDays,
   todayInNairobi,
@@ -341,6 +342,32 @@ export async function createBookingRequest(
 }
 
 /**
+ * Lead-time rules are shared by the quote and the write path so the preview cannot accept a
+ * date that creation will reject. Both settings are opt-in: 0 notice and no cutoff mean off.
+ * After the cutoff, only today and tomorrow close; later dates stay bookable.
+ */
+function leadTimeProblem(
+  startDate: Date,
+  settings: { minNoticeHours: number; sameDayCutoffHour: number | null } | null,
+  now: Date = new Date(),
+): string | null {
+  const minNoticeHours = settings?.minNoticeHours ?? 0;
+  if (minNoticeHours > 0 && startDate.getTime() - now.getTime() < minNoticeHours * 3_600_000) {
+    return `Booking start time must be at least ${minNoticeHours} hour(s) in the future`;
+  }
+
+  const cutoffHour = settings?.sameDayCutoffHour;
+  if (cutoffHour != null && nairobiHour(now) >= cutoffHour) {
+    const tomorrow = new Date(todayInNairobi(now).getTime() + 86_400_000);
+    if (startDate.getTime() <= tomorrow.getTime()) {
+      return "Bookings for today and tomorrow have closed for the day. Please pick a later date.";
+    }
+  }
+
+  return null;
+}
+
+/**
  * Read-only estimate for the form. It runs the same catalogue checks and `priceBooking`
  * call as creation, so the preview cannot drift from the amount a request will store.
  * Availability is deliberately not part of this answer: creation re-checks stock, and the
@@ -358,7 +385,14 @@ export async function quoteBookingRequest(input: QuoteBookingInput) {
     packages: input.packages,
     packageCatalogue: catalogue.packages,
   });
-  const settings = await db.siteSetting.findFirst({ select: { currency: true } });
+  const settings = await db.siteSetting.findFirst({
+    select: { minNoticeHours: true, sameDayCutoffHour: true, currency: true },
+  });
+
+  const leadTime = leadTimeProblem(startDate, settings);
+  if (leadTime) {
+    throw badRequest(leadTime, { startDate: formatCalendarDate(startDate) });
+  }
 
   return {
     startDate: formatCalendarDate(startDate),
@@ -523,10 +557,21 @@ async function createInTransaction(
       });
 
       const settings = await tx.siteSetting.findFirst({
-        select: { holdMinutes: true, currency: true },
+        select: {
+          holdMinutes: true,
+          minNoticeHours: true,
+          sameDayCutoffHour: true,
+          currency: true,
+        },
       });
       const holdMinutes = settings?.holdMinutes ?? 120;
       const currency = settings?.currency ?? "KES";
+
+      const leadTime = leadTimeProblem(startDate, settings);
+      if (leadTime) {
+        throw conflict(leadTime, { startDate: formatCalendarDate(startDate) });
+      }
+
       const expiresAt = new Date(Date.now() + holdMinutes * 60_000);
 
       const customer = await resolveCustomer(tx, input.customer);

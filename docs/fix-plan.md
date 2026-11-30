@@ -221,8 +221,8 @@ swapped for Daraja.
 
 ### P3-01 — Lead time
 
-- **Status:** READY · **Effort:** S · **Depends on:** none
-- **Files:** `server/src/services/bookings.ts`; `server/prisma/schema.prisma` (`SiteSetting`); admin settings schema/controller.
+- **Status:** DONE · **Effort:** S · **Depends on:** none
+- **Files:** `server/src/services/bookings.ts`; `server/prisma/schema.prisma` (`SiteSetting`); admin settings schema/controller; admin Settings page (booking rules form).
 - **Work:** add `minNoticeHours` (and optionally `sameDayCutoffHour`) to settings; enforce in `parseBookingRange` and in the public availability response.
 - **Acceptance:** a booking inside the cutoff gets a clear 400; the settings value is editable by managers; tests use a fixed clock.
 
