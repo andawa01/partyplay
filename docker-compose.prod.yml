@@ -9,6 +9,7 @@ x-api-env: &api-env
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env.production}
   ADMIN_SESSION_HOURS: ${ADMIN_SESSION_HOURS:-12}
   HOLD_SWEEP_INTERVAL_MINUTES: ${HOLD_SWEEP_INTERVAL_MINUTES:-5}
+  RETENTION_INTERVAL_HOURS: ${RETENTION_INTERVAL_HOURS:-24}
   TRUST_PROXY_HOPS: "1"
   SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-10000}
   LOG_REQUESTS: ${LOG_REQUESTS:-true}
@@ -78,6 +79,20 @@ services:
       context: .
       target: api
     command: ["node", "server/dist/jobs/expire-holds.js"]
+    environment: *api-env
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  retention:
+    build:
+      context: .
+      target: api
+    command: ["node", "server/dist/jobs/retention.js"]
     environment: *api-env
     depends_on:
       db:

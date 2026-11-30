@@ -1,0 +1,1110 @@
+openapi: 3.0.3
+
+info:
+  title: PartyPlay API
+  version: 0.1.0
+  description: |
+    Booking, catalogue, payment and admin API for PartyPlay.
+
+    The MVP contract is unversioned under `/api` (decision D6). There is no `/api/v1`.
+    Successful responses use `{ data, meta? }`; errors use `{ error, code, details? }`.
+    List endpoints accept `page` and `pageSize` and return pagination metadata.
+
+servers:
+  - url: /api
+    description: Same-origin API (Vite proxy in development, Caddy in production)
+
+tags:
+  - name: Public
+  - name: Bookings
+  - name: Auth
+  - name: Admin
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: pt_sess
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string }
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Double-submit value read from the `pp_csrf` cookie.
+      schema: { type: string }
+
+  schemas:
+    Meta:
+      type: object
+      properties:
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+        totalPages: { type: integer }
+
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string }
+        code: { type: string, example: VALIDATION_ERROR }
+        details: {}
+
+    Category:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        isGroup: { type: boolean }
+        parentId: { type: string, nullable: true }
+        children:
+          type: array
+          items: { $ref: "#/components/schemas/Category" }
+        equipment:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              slug: { type: string }
+              name: { type: string }
+
+    Equipment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        imageUrl: { type: string, nullable: true }
+        pricingMode: { type: string, enum: [PER_DAY, FLAT] }
+        pricePerDay: { type: string, nullable: true }
+        pricePerWeek: { type: string, nullable: true }
+        flatPrice: { type: string, nullable: true }
+        minQuantity: { type: integer }
+        maxQuantity: { type: integer }
+        total: { type: integer }
+        available: { type: integer }
+        category:
+          type: object
+          properties:
+            id: { type: string }
+            slug: { type: string }
+            name: { type: string }
+
+    Package:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        imageUrl: { type: string, nullable: true }
+        price: { type: string }
+        minQuantity: { type: integer }
+        maxQuantity: { type: integer, nullable: true }
+        duration: { type: integer, nullable: true }
+        isFeatured: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              quantity: { type: integer }
+              equipment:
+                type: object
+                properties:
+                  slug: { type: string }
+                  name: { type: string }
+
+    Offer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        discountType: { type: string, enum: [PERCENTAGE, FIXED_AMOUNT] }
+        discountValue: { type: string }
+        appliesTo:
+          type: string
+          enum: [ALL_BOOKINGS, ALL_EQUIPMENT, ALL_PACKAGES, ONE_EQUIPMENT, ONE_PACKAGE]
+        appliesToId: { type: string, nullable: true }
+        code: { type: string, nullable: true }
+        startsAt: { type: string, format: date-time, nullable: true }
+        endsAt: { type: string, format: date-time, nullable: true }
+        maxRedemptions: { type: integer, nullable: true }
+
+    BookingLine:
+      type: object
+      required: [startDate, endDate, packages, equipment, fulfilmentMethod, customer]
+      properties:
+        customer:
+          type: object
+          required: [name, phone]
+          properties:
+            name: { type: string, maxLength: 120 }
+            phone: { type: string, example: "0712345678" }
+            email: { type: string, format: email }
+        startDate: { type: string, example: "2026-12-20" }
+        endDate: { type: string, example: "2026-12-21" }
+        packages:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [packageId, quantity]
+            properties:
+              packageId: { type: string }
+              quantity: { type: integer, minimum: 1, maximum: 50 }
+        equipment:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [equipmentId, quantity]
+            properties:
+              equipmentId: { type: string }
+              quantity: { type: integer, minimum: 1, maximum: 999 }
+        guestCount:
+          type: integer
+          minimum: 1
+          description: Required when a package is selected.
+        offerCode: { type: string }
+        fulfilmentMethod: { type: string, enum: [DELIVERY, COLLECTION] }
+        dropoffAddress: { type: string, nullable: true }
+        pickupAddress: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+        specialRequests: { type: string, nullable: true }
+
+    Booking:
+      type: object
+      properties:
+        code: { type: string, example: PP-7K2M9Q }
+        status:
+          type: string
+          enum: [PENDING, CONFIRMED, REJECTED, CANCELLED, COMPLETED, EXPIRED]
+        startDate: { type: string }
+        endDate: { type: string }
+        guestCount: { type: integer, nullable: true }
+        totalAmount: { type: string }
+        paidAmount: { type: string }
+        currency: { type: string }
+        discountAmount: { type: string }
+        canCancel: { type: boolean }
+        canReschedule: { type: boolean }
+        cancellationCutoffHours: { type: integer }
+        maxReschedules: { type: integer }
+
+    Payment:
+      type: object
+      properties:
+        id: { type: string }
+        amount: { type: string }
+        method: { type: string, enum: [CASH, MPESA, BANK_TRANSFER, MANUAL, OTHER] }
+        status: { type: string, enum: [PENDING, PAID, FAILED, REFUNDED] }
+        providerRef: { type: string, nullable: true }
+        mpesaReceiptNumber: { type: string, nullable: true }
+        paidAt: { type: string, format: date-time, nullable: true }
+
+    AdminSettings:
+      type: object
+      properties:
+        businessName: { type: string }
+        phone: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        currency: { type: string }
+        minNoticeHours: { type: integer }
+        sameDayCutoffHour: { type: integer, nullable: true }
+
+    TransportProvider:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        phone: { type: string }
+        serviceArea: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+        isActive: { type: boolean }
+
+    Closure:
+      type: object
+      properties:
+        id: { type: string }
+        startDate: { type: string }
+        endDate: { type: string }
+        reason: { type: string }
+
+  responses:
+    ErrorResponse:
+      description: Standard error envelope
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, expired or revoked session
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: Zod validation failure
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+paths:
+  /health:
+    get:
+      tags: [Public]
+      summary: Liveness and database probe
+      responses:
+        "200":
+          description: The container health check reads this shape, not the data envelope.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: partyplay-api }
+        "503": { $ref: "#/components/responses/ErrorResponse" }
+
+  /site:
+    get:
+      tags: [Public]
+      summary: Public site settings, categories and featured content
+      responses:
+        "200":
+          description: Site payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+
+  /categories:
+    get:
+      tags: [Public]
+      summary: Root categories with children and active equipment
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated categories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Category" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+
+  /categories/{slug}:
+    get:
+      tags: [Public]
+      summary: One category with its parent, children and equipment
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: Category
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Category" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /equipment:
+    get:
+      tags: [Public]
+      summary: Active equipment, optionally filtered by category, search or availability
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - name: startDate
+          in: query
+          schema: { type: string }
+        - name: endDate
+          in: query
+          schema: { type: string }
+        - $ref: "#/components/parameters/Page"
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Paginated equipment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Equipment" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /equipment/{slug}:
+    get:
+      tags: [Public]
+      summary: One equipment item
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: Equipment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Equipment" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /packages:
+    get:
+      tags: [Public]
+      summary: Active packages
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated packages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Package" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+
+  /packages/{slug}:
+    get:
+      tags: [Public]
+      summary: One package
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: Package
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Package" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /packages/{slug}/availability:
+    get:
+      tags: [Public]
+      summary: Availability for a package quantity
+      parameters:
+        - $ref: "#/components/parameters/Slug"
+        - name: startDate
+          in: query
+          required: true
+          schema: { type: string }
+        - name: endDate
+          in: query
+          required: true
+          schema: { type: string }
+        - name: quantity
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 999, default: 1 }
+      responses:
+        "200":
+          description: Availability result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+                  meta: { type: object }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /offers:
+    get:
+      tags: [Public]
+      summary: Active offers inside their date window
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated offers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Offer" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+
+  /availability:
+    get:
+      tags: [Bookings]
+      summary: Availability for up to 50 equipment ids
+      parameters:
+        - name: equipmentIds
+          in: query
+          required: true
+          schema: { type: string, example: "id-one,id-two" }
+        - name: startDate
+          in: query
+          required: true
+          schema: { type: string }
+        - name: endDate
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Availability and any restriction message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+                  meta: { type: object }
+
+  /calendar:
+    get:
+      tags: [Bookings]
+      summary: Month calendar for one equipment item
+      parameters:
+        - name: equipmentId
+          in: query
+          required: true
+          schema: { type: string }
+        - name: month
+          in: query
+          required: true
+          schema: { type: string, example: "2026-12" }
+      responses:
+        "200":
+          description: Days with availability, blackouts, closures and lead-time restrictions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+
+  /bookings/quote:
+    post:
+      tags: [Bookings]
+      summary: Price an intended booking without customer details
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate, endDate]
+              properties:
+                startDate: { type: string }
+                endDate: { type: string }
+                packages:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      packageId: { type: string }
+                      quantity: { type: integer }
+                equipment:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      equipmentId: { type: string }
+                      quantity: { type: integer }
+                guestCount: { type: integer }
+                offerCode: { type: string }
+      responses:
+        "200":
+          description: Quote with pricing lines and any restriction
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+                  meta: { type: object }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /bookings:
+    post:
+      tags: [Bookings]
+      summary: Create a guest booking request
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, minLength: 8, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingLine" }
+      responses:
+        "201":
+          description: Booking created, or the original response replayed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /bookings/{code}:
+    get:
+      tags: [Bookings]
+      summary: Look up a booking by its public code
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Booking with guest capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Booking" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /bookings/{code}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel as a guest (code + phone)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Cancelled booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+
+  /bookings/{code}/reschedule:
+    post:
+      tags: [Bookings]
+      summary: Move a guest booking to new dates (one reschedule)
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, startDate, endDate]
+              properties:
+                phone: { type: string }
+                startDate: { type: string }
+                endDate: { type: string }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Rescheduled booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Start an admin session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Sets `pt_sess` and `pp_csrf` cookies and returns the admin
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current admin session (also refreshes a missing CSRF cookie)
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Current admin
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: End the current session
+      security:
+        - sessionCookie: []
+      responses:
+        "204": { description: Session cleared }
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Request a one-time reset link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "202":
+          description: Same response whether or not the email exists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      message: { type: string }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Complete a password reset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        "204": { description: Password changed and other sessions revoked }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/settings:
+    get:
+      tags: [Admin]
+      summary: Read settings, including booking rules
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/AdminSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [Admin]
+      summary: Update settings
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminSettings" }
+      responses:
+        "200":
+          description: Saved settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/AdminSettings" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/bookings:
+    get:
+      tags: [Admin]
+      summary: Booking board with filters and pagination
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string }
+        - name: to
+          in: query
+          schema: { type: string }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated bookings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Booking" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/bookings/{id}/payments:
+    get:
+      tags: [Admin]
+      summary: Payment history for one booking
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Payment page plus total paid and refunded for the whole booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Payment" }
+                  meta:
+                    allOf:
+                      - $ref: "#/components/schemas/Meta"
+                      - type: object
+                        properties:
+                          paidTotal: { type: string }
+                          refundedTotal: { type: string }
+                          booking: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Admin]
+      summary: Record a payment
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/CsrfToken"
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, minLength: 8, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, method]
+              properties:
+                amount: { type: number }
+                method: { type: string, enum: [CASH, MPESA, BANK_TRANSFER, MANUAL, OTHER] }
+                providerRef: { type: string }
+                paidAt: { type: string, format: date-time }
+                payerPhone: { type: string }
+      responses:
+        "201":
+          description: Payment recorded and booking paid amount recomputed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: object }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/offers:
+    get:
+      tags: [Admin]
+      summary: All offers with redemption counts
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated offers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Offer" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Admin]
+      summary: Create an offer
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Offer" }
+      responses:
+        "201":
+          description: Created offer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Offer" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /admin/packages:
+    get:
+      tags: [Admin]
+      summary: All packages, including inactive rows
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated packages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Package" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/categories/{id}:
+    patch:
+      tags: [Admin]
+      summary: Update a category
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated category
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Category" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/transport-providers:
+    get:
+      tags: [Admin]
+      summary: Transport providers
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Paginated providers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/TransportProvider" }
+                  meta: { $ref: "#/components/schemas/Meta" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /admin/closures:
+    get:
+      tags: [Admin]
+      summary: Business-closed date ranges
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Closures
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Closure" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Admin]
+      summary: Close a date range
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startDate, endDate, reason]
+              properties:
+                startDate: { type: string }
+                endDate: { type: string }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: Created closure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Closure" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/closures/{id}:
+    delete:
+      tags: [Admin]
+      summary: Reopen a closed range
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204": { description: Closure removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }

@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 
 import { unauthorized } from "../lib/api-error";
+import { paginationQuerySchema } from "../lib/pagination";
 import { idParamsSchema, idempotencyKeySchema } from "../schemas/common";
 import { createPaymentSchema, refundPaymentSchema, updatePaymentSchema } from "../schemas/payments";
 import { IDEMPOTENCY_HEADER } from "../services/idempotency";
@@ -35,7 +36,8 @@ export async function createPayment(req: Request, res: Response): Promise<void> 
 
 export async function listPayments(req: Request, res: Response): Promise<void> {
   const { id } = idParamsSchema.parse(req.params);
-  res.json(await payments.listPayments(id));
+  const query = paginationQuerySchema.parse(req.query);
+  res.json(await payments.listPayments(id, query));
 }
 
 export async function deletePayment(req: Request, res: Response): Promise<void> {

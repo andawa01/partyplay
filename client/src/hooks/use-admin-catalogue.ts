@@ -21,6 +21,24 @@ import type {
 import { queryKeys } from "../lib/query-keys";
 
 const adminEquipmentFilters = { page: 1, pageSize: 100 };
+const adminListPageSize = 25;
+
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+async function fetchPage<T>(path: string, page: number, pageSize: number): Promise<Paginated<T>> {
+  const result = await apiFetch<T[]>(`${path}?page=${page}&pageSize=${pageSize}`);
+  return {
+    items: result.data,
+    total: result.meta?.total ?? result.data.length,
+    page,
+    pageSize,
+  };
+}
 
 function refreshCatalogue(queryClient: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -48,6 +66,13 @@ export function useAdminCategories() {
   return useQuery({
     queryKey: queryKeys.admin.categories(),
     queryFn: async () => (await apiFetch<AdminCategory[]>("/api/categories")).data,
+  });
+}
+
+export function useAdminCategoriesPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.categoriesPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminCategory>("/api/categories", page, adminListPageSize),
   });
 }
 
@@ -111,10 +136,24 @@ export function useAdminPackages() {
   });
 }
 
+export function useAdminPackagesPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.packagesPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminPackage>("/api/admin/packages", page, adminListPageSize),
+  });
+}
+
 export function useAdminOffers() {
   return useQuery({
     queryKey: queryKeys.admin.offers(),
     queryFn: async () => (await apiFetch<AdminOffer[]>("/api/admin/offers")).data,
+  });
+}
+
+export function useAdminOffersPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.offersPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminOffer>("/api/admin/offers", page, adminListPageSize),
   });
 }
 
@@ -123,6 +162,14 @@ export function useTransportProviders() {
     queryKey: queryKeys.admin.transportProviders(),
     queryFn: async () =>
       (await apiFetch<TransportProvider[]>("/api/admin/transport-providers")).data,
+  });
+}
+
+export function useTransportProvidersPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.transportProvidersPage(page, adminListPageSize),
+    queryFn: () =>
+      fetchPage<TransportProvider>("/api/admin/transport-providers", page, adminListPageSize),
   });
 }
 

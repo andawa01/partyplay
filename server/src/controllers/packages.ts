@@ -1,12 +1,14 @@
 import type { Request, Response } from "express";
 
+import { paginationQuerySchema } from "../lib/pagination";
 import { adminIdFromRequest, auditContextFromRequest } from "../lib/request-context";
 import { idParamsSchema, slugParamsSchema } from "../schemas/common";
 import { createPackageSchema, packageItemsSchema, updatePackageSchema } from "../schemas/packages";
 import * as packages from "../services/packages";
 
-export async function listPackages(_req: Request, res: Response): Promise<void> {
-  res.json({ data: await packages.listPackages() });
+export async function listPackages(req: Request, res: Response): Promise<void> {
+  const query = paginationQuerySchema.parse(req.query);
+  res.json(await packages.listPackages(query));
 }
 
 export async function getPackage(req: Request, res: Response): Promise<void> {
@@ -14,8 +16,9 @@ export async function getPackage(req: Request, res: Response): Promise<void> {
   res.json({ data: await packages.getPackageBySlug(slug) });
 }
 
-export async function listAdminPackages(_req: Request, res: Response): Promise<void> {
-  res.json({ data: await packages.listAdminPackages() });
+export async function listAdminPackages(req: Request, res: Response): Promise<void> {
+  const query = paginationQuerySchema.parse(req.query);
+  res.json(await packages.listAdminPackages(query));
 }
 
 export async function getAdminPackage(req: Request, res: Response): Promise<void> {

@@ -16,6 +16,7 @@ the built client through Caddy, and takes a nightly database dump.
 | `migrate` | One-shot `prisma migrate deploy`; the API waits for it to succeed. |
 | `api` | Express API on the internal network, with graceful shutdown and request logs. |
 | `sweeper` | Runs the hold-expiry job every `HOLD_SWEEP_INTERVAL_MINUTES` minutes. |
+| `retention` | Runs the retention/anonymisation job every `RETENTION_INTERVAL_HOURS` hours. See [retention.md](./retention.md). |
 | `backup` | `pg_dump` once on start and every `BACKUP_INTERVAL_SECONDS`; keeps 14 days by default. |
 | `web` | Caddy serving the built React app and proxying `/api/*` to `api`. |
 
@@ -142,6 +143,11 @@ Defaults: every 24 hours, retain 14 days. Change them in `.env.production`.
 **This is an on-host backup.** It protects against a bad migration or deleted rows, not
 against losing the whole host or volume. Copy dumps to off-site storage as a separate
 operational step until an off-site backup job exists.
+
+Backups are not exempt from the retention policy: a dump taken before anonymisation
+contains the old personal data until it rotates out. After restoring an old dump, run
+the retention job again (`retention --dry-run`, then apply). The full policy is in
+[retention.md](./retention.md).
 
 Never run `docker compose down -v`: that deletes `pgdata` and `pgbackups`.
 

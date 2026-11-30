@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import {
   useAdminEquipment,
-  useAdminOffers,
+  useAdminOffersPage,
   useAdminPackages,
   useDeleteOffer,
   useSaveOffer,
@@ -34,6 +34,7 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   StatusBadge,
   ToggleField,
@@ -41,7 +42,8 @@ import {
 } from "./shared";
 
 export function OffersPanel({ currency }: { currency: string }) {
-  const offers = useAdminOffers();
+  const [page, setPage] = useState(1);
+  const offers = useAdminOffersPage(page);
   const equipment = useAdminEquipment();
   const packages = useAdminPackages();
   const remove = useDeleteOffer();
@@ -49,7 +51,8 @@ export function OffersPanel({ currency }: { currency: string }) {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AdminOffer | null>(null);
 
-  const rows = offers.data ?? [];
+  const rows = offers.data?.items ?? [];
+  const total = offers.data?.total ?? 0;
 
   return (
     <section aria-labelledby="offer-catalogue-heading">
@@ -57,7 +60,7 @@ export function OffersPanel({ currency }: { currency: string }) {
         <PanelHeader
           title="Offers"
           description="Seasonal promotions shown on the public offers page. The owner still confirms any discount when a booking is accepted."
-          count={rows.length}
+          count={total}
           createLabel="Add offer"
           onCreate={() => setCreating(true)}
         />
@@ -175,6 +178,8 @@ export function OffersPanel({ currency }: { currency: string }) {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <OfferFormDialog
