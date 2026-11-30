@@ -35,6 +35,8 @@ export const createOfferSchema = z.object({
   startsAt: z.coerce.date().nullish(),
   endsAt: z.coerce.date().nullish(),
   isActive: z.boolean().optional(),
+  /** P3-05: null/absent means unlimited redemptions. */
+  maxRedemptions: z.number().int().min(1).max(100_000).nullish(),
 });
 
 /** `slug` is absent on purpose: it is the stable public identifier. */
@@ -60,6 +62,7 @@ export const updateOfferSchema = z
     startsAt: z.coerce.date().nullable(),
     endsAt: z.coerce.date().nullable(),
     isActive: z.boolean(),
+    maxRedemptions: z.number().int().min(1).max(100_000).nullable(),
   })
   .partial();
 

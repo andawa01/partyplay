@@ -7,6 +7,10 @@ export interface CalendarDay {
   date: string;
   available: number;
   maintenance?: boolean;
+  /** P3-02: the business is closed that day. */
+  closed?: boolean;
+  /** P3-01: the day is inside the notice/cutoff window. */
+  restricted?: boolean;
 }
 
 export interface CalendarMeta {
@@ -24,12 +28,14 @@ export interface AvailabilityRow {
   blocked?: number;
   available: number;
   maintenance?: boolean;
+  closed?: boolean;
 }
 
 export interface AvailabilityMeta {
   startDate: string;
   endDate: string;
   note?: string;
+  restriction?: string;
 }
 
 /** One equipment item and the units one complete selection consumes. */
@@ -56,6 +62,12 @@ export function combineCalendars(
   const maintenanceByEquipment = calendars.map(
     (days) => new Map(days.map((day) => [day.date, day.maintenance === true])),
   );
+  const closedByEquipment = calendars.map(
+    (days) => new Map(days.map((day) => [day.date, day.closed === true])),
+  );
+  const restrictedByEquipment = calendars.map(
+    (days) => new Map(days.map((day) => [day.date, day.restricted === true])),
+  );
 
   return calendars[0].map((day) => {
     const availablePackages = demands.map((demand, index) => {
@@ -63,10 +75,14 @@ export function combineCalendars(
       return Math.floor(units / demand.requiredUnits);
     });
     const maintenance = maintenanceByEquipment.some((byDate) => byDate.get(day.date) === true);
+    const closed = closedByEquipment.some((byDate) => byDate.get(day.date) === true);
+    const restricted = restrictedByEquipment.some((byDate) => byDate.get(day.date) === true);
     return {
       date: day.date,
       available: Math.max(0, Math.min(...availablePackages)),
       ...(maintenance ? { maintenance: true } : {}),
+      ...(closed ? { closed: true } : {}),
+      ...(restricted ? { restricted: true } : {}),
     };
   });
 }

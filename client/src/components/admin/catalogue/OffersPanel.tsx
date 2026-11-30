@@ -91,6 +91,7 @@ export function OffersPanel({ currency }: { currency: string }) {
                 <TableHead>Discount</TableHead>
                 <TableHead>Applies to</TableHead>
                 <TableHead>Validity</TableHead>
+                <TableHead>Used</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
@@ -129,6 +130,15 @@ export function OffersPanel({ currency }: { currency: string }) {
                     </p>
                     <p className="text-xs text-slate-500">
                       {offer.endsAt ? `to ${formatDateTime(offer.endsAt)}` : "No end date"}
+                    </p>
+                  </TableCell>
+                  <TableCell>
+                    <p className="text-sm font-medium text-slate-800">
+                      {offer.redemptionCount}
+                      {offer.maxRedemptions === null ? "" : ` / ${offer.maxRedemptions}`}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {offer.maxRedemptions === null ? "No cap" : "Redeemed"}
                     </p>
                   </TableCell>
                   <TableCell>
@@ -411,10 +421,27 @@ export function OfferFormDialog({
         </div>
 
         <FormField
+          label="Redemption cap"
+          htmlFor="offer-max-redemptions"
+          error={errors.maxRedemptions}
+          hint="Optional. Leave blank for unlimited redemptions."
+        >
+          <Input
+            id="offer-max-redemptions"
+            inputMode="numeric"
+            value={values.maxRedemptions}
+            onChange={(event) => setField("maxRedemptions", event.target.value)}
+            placeholder="e.g. 50"
+            aria-invalid={Boolean(errors.maxRedemptions)}
+            aria-describedby={errors.maxRedemptions ? "offer-max-redemptions-error" : undefined}
+          />
+        </FormField>
+
+        <FormField
           label="Promotion code"
           htmlFor="offer-code"
           error={errors.code}
-          hint="Optional internal reference. The public page does not promise a redeemable code."
+          hint="Redeemable from the booking form. Customers enter this code to apply the discount."
         >
           <Input
             id="offer-code"

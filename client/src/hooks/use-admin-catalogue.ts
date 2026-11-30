@@ -6,6 +6,7 @@ import { uploadCatalogueImage, type ImageUploadKind } from "../lib/image-upload"
 import type {
   AdminBlackout,
   AdminCategory,
+  AdminClosure,
   AdminEquipment,
   AdminOffer,
   AdminPackage,
@@ -62,6 +63,37 @@ export function useAdminEquipment() {
         total: result.meta?.total ?? result.data.length,
       };
     },
+  });
+}
+
+export function useAdminClosures() {
+  return useQuery({
+    queryKey: queryKeys.admin.closures(),
+    queryFn: async () => (await apiFetch<AdminClosure[]>("/api/admin/closures")).data,
+  });
+}
+
+export function useSaveClosure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { startDate: string; endDate: string; reason: string }) =>
+      (
+        await apiFetch<AdminClosure>("/api/admin/closures", {
+          method: "POST",
+          body: JSON.stringify(input),
+        })
+      ).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.admin.closures() }),
+  });
+}
+
+export function useDeleteClosure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiFetch<undefined>(`/api/admin/closures/${id}`, { method: "DELETE" });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.admin.closures() }),
   });
 }
 

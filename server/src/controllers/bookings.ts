@@ -6,6 +6,8 @@ import {
   adminBookingListQuerySchema,
   bookingCodeParamsSchema,
   createBookingSchema,
+  guestCancelSchema,
+  guestRescheduleSchema,
   quoteBookingSchema,
   updateBookingDetailsSchema,
   updateBookingStatusSchema,
@@ -33,6 +35,18 @@ export async function quoteBooking(req: Request, res: Response): Promise<void> {
 export async function getBooking(req: Request, res: Response): Promise<void> {
   const { code } = bookingCodeParamsSchema.parse(req.params);
   res.json({ data: await bookings.getBookingByCode(code) });
+}
+
+export async function cancelBookingAsGuest(req: Request, res: Response): Promise<void> {
+  const { code } = bookingCodeParamsSchema.parse(req.params);
+  const input = guestCancelSchema.parse(req.body);
+  res.json({ data: await bookings.cancelBookingAsGuest(code, input) });
+}
+
+export async function rescheduleBookingAsGuest(req: Request, res: Response): Promise<void> {
+  const { code } = bookingCodeParamsSchema.parse(req.params);
+  const input = guestRescheduleSchema.parse(req.body);
+  res.json({ data: await bookings.rescheduleBookingAsGuest(code, input) });
 }
 
 // ---------------------------------------------------------------------------

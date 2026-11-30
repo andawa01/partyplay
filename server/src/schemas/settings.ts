@@ -22,6 +22,12 @@ export const updateSettingsSchema = z
       .trim()
       .length(3)
       .transform((value) => value.toUpperCase()),
+    minNoticeHours: z
+      .number()
+      .int()
+      .min(0)
+      .max(24 * 30),
+    sameDayCutoffHour: z.number().int().min(0).max(23).nullable(),
   })
   .partial();
 

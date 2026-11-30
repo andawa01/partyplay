@@ -163,6 +163,8 @@ export function settingsAuditSnapshot(row: {
   xUrl: string | null;
   defaultDurationDays: number;
   holdMinutes: number;
+  minNoticeHours: number;
+  sameDayCutoffHour: number | null;
   currency: string;
   updatedAt: Date;
 }) {
@@ -180,6 +182,8 @@ export function settingsAuditSnapshot(row: {
     xUrl: row.xUrl,
     defaultDurationDays: row.defaultDurationDays,
     holdMinutes: row.holdMinutes,
+    minNoticeHours: row.minNoticeHours,
+    sameDayCutoffHour: row.sameDayCutoffHour,
     currency: row.currency,
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -25,6 +25,8 @@ export async function getPublicSite() {
         tiktokUrl: true,
         xUrl: true,
         defaultDurationDays: true,
+        minNoticeHours: true,
+        sameDayCutoffHour: true,
         currency: true,
       },
     }),
@@ -61,6 +63,8 @@ const adminSettingsFields = {
   xUrl: true,
   defaultDurationDays: true,
   holdMinutes: true,
+  minNoticeHours: true,
+  sameDayCutoffHour: true,
   currency: true,
   updatedAt: true,
 } satisfies Prisma.SiteSettingSelect;

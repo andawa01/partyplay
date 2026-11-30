@@ -20,6 +20,7 @@ const offerFields = {
   startsAt: true,
   endsAt: true,
   isActive: true,
+  maxRedemptions: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.OfferSelect;
@@ -97,12 +98,16 @@ function assertOfferRules(offer: {
 }
 
 export async function listAdminOffers() {
-  const offers = await db.offer.findMany({
-    select: offerFields,
-    orderBy: { createdAt: "desc" },
-  });
+  const [offers, counts] = await Promise.all([
+    db.offer.findMany({ select: offerFields, orderBy: { createdAt: "desc" } }),
+    db.offerRedemption.groupBy({ by: ["offerId"], _count: { _all: true } }),
+  ]);
+  const used = new Map(counts.map((row) => [row.offerId, row._count._all]));
 
-  return offers.map(toAdminOffer);
+  return offers.map((offer) => ({
+    ...toAdminOffer(offer),
+    redemptionCount: used.get(offer.id) ?? 0,
+  }));
 }
 
 export async function getAdminOfferById(id: string) {

@@ -1,5 +1,5 @@
-import { KeyRound, Mail, ShieldCheck, UserRound } from "lucide-react";
-import { useState } from "react";
+import { Calendar, KeyRound, Mail, ShieldCheck, UserRound } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -9,6 +9,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Label } from "../../components/ui/label";
 import { useAdminSession, useChangePassword } from "../../hooks/use-auth";
+import { useAdminSettings, useUpdateSettings } from "../../hooks/use-site";
 import { isApiError } from "../../lib/api";
 import {
   adminRoleLabel,
@@ -16,6 +17,7 @@ import {
   type ChangePasswordFormValues,
 } from "../../lib/auth";
 import { clearSession } from "../../lib/session";
+import type { BookingRulesInput } from "../../lib/site";
 import { toast } from "../../lib/toast";
 
 type PasswordField = keyof ChangePasswordFormValues;
@@ -26,17 +28,35 @@ const emptyPasswords: ChangePasswordFormValues = {
   confirmPassword: "",
 };
 
+const emptyRules: BookingRulesInput = {
+  minNoticeHours: 0,
+  sameDayCutoffHour: null,
+};
+
 export default function AdminSettingsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const session = useAdminSession();
   const changePassword = useChangePassword();
+  const settingsQuery = useAdminSettings();
+  const updateSettings = useUpdateSettings();
 
   const [values, setValues] = useState(emptyPasswords);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<PasswordField, string>>>({});
   const [formError, setFormError] = useState<unknown>(null);
+  const [rules, setRules] = useState<BookingRulesInput>(emptyRules);
 
   const admin = session.data;
+
+  useEffect(() => {
+    if (!settingsQuery.data) {
+      return;
+    }
+    setRules({
+      minNoticeHours: settingsQuery.data.minNoticeHours,
+      sameDayCutoffHour: settingsQuery.data.sameDayCutoffHour,
+    });
+  }, [settingsQuery.data]);
 
   function updateField(field: PasswordField, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
@@ -86,6 +106,21 @@ export default function AdminSettingsPage() {
         },
       },
     );
+  }
+
+  function handleRulesSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (updateSettings.error) {
+      updateSettings.reset();
+    }
+
+    updateSettings.mutate(rules, {
+      onSuccess: () => {
+        toast.success("Booking rules saved", {
+          description: "New bookings now follow the updated notice and cutoff settings.",
+        });
+      },
+    });
   }
 
   return (
@@ -217,6 +252,116 @@ export default function AdminSettingsPage() {
           </form>
         </section>
       </div>
+
+      <section
+        className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+        aria-labelledby="booking-rules-heading"
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100">
+            <Calendar aria-hidden="true" className="size-5" />
+          </span>
+          <div>
+            <h2 id="booking-rules-heading" className="font-semibold text-slate-900">
+              Booking rules
+            </h2>
+            <p className="mt-0.5 text-sm text-slate-600">
+              Control how far ahead customers must book. Both rules are off by default.
+            </p>
+          </div>
+        </div>
+
+        {settingsQuery.isError ? (
+          <Alert variant="destructive" className="mt-5">
+            <AlertTitle>Could not load booking rules</AlertTitle>
+            <AlertDescription>
+              {isApiError(settingsQuery.error)
+                ? settingsQuery.error.message
+                : "Check your connection and try again."}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {updateSettings.isError ? (
+          <Alert variant="destructive" className="mt-5">
+            <AlertTitle>Booking rules not saved</AlertTitle>
+            <AlertDescription>
+              {isApiError(updateSettings.error)
+                ? updateSettings.error.message
+                : "Check your connection and try again."}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        <form onSubmit={handleRulesSubmit} className="mt-5 space-y-4" noValidate>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="min-notice-hours">Minimum notice hours</Label>
+              <input
+                id="min-notice-hours"
+                type="number"
+                min={0}
+                max={720}
+                step={1}
+                value={rules.minNoticeHours}
+                onChange={(event) =>
+                  setRules((current) => ({
+                    ...current,
+                    minNoticeHours: event.target.valueAsNumber || 0,
+                  }))
+                }
+                disabled={settingsQuery.isLoading}
+                className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50"
+                aria-describedby="min-notice-hours-description"
+              />
+              <p id="min-notice-hours-description" className="mt-1.5 text-xs text-slate-500">
+                Hours in advance a booking must start. Use 0 to allow same-day requests.
+              </p>
+            </div>
+
+            <div>
+              <Label htmlFor="same-day-cutoff-hour">Same-day cutoff hour</Label>
+              <input
+                id="same-day-cutoff-hour"
+                type="number"
+                min={0}
+                max={23}
+                step={1}
+                value={rules.sameDayCutoffHour ?? ""}
+                placeholder="Off"
+                onChange={(event) =>
+                  setRules((current) => ({
+                    ...current,
+                    sameDayCutoffHour: Number.isNaN(event.target.valueAsNumber)
+                      ? null
+                      : event.target.valueAsNumber,
+                  }))
+                }
+                disabled={settingsQuery.isLoading}
+                className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 disabled:cursor-not-allowed disabled:bg-slate-50"
+                aria-describedby="same-day-cutoff-hour-description"
+              />
+              <p id="same-day-cutoff-hour-description" className="mt-1.5 text-xs text-slate-500">
+                Nairobi hour (0–23) after which next-day bookings are blocked. Leave empty to turn
+                the cutoff off.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            <p className="text-xs leading-relaxed text-slate-500">
+              Changes apply to new quotes and bookings immediately.
+            </p>
+            <Button
+              type="submit"
+              isLoading={updateSettings.isPending}
+              disabled={settingsQuery.isLoading}
+            >
+              {updateSettings.isPending ? "Saving…" : "Save booking rules"}
+            </Button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 }

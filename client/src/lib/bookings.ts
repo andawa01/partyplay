@@ -18,6 +18,8 @@ export interface BookingQuoteRequest {
   endDate: string;
   packages: BookingPackageLine[];
   equipment: BookingEquipmentLine[];
+  guestCount?: number;
+  offerCode?: string;
 }
 
 export interface QuoteEquipmentLine {
@@ -98,6 +100,12 @@ export interface PublicBooking {
   currency: string;
   notes: string | null;
   specialRequests: string | null;
+  guestCount: number | null;
+  rescheduleCount: number;
+  canCancel: boolean;
+  canReschedule: boolean;
+  cancellationCutoffHours: number;
+  maxReschedules: number;
   dropoffAddress: string | null;
   pickupAddress: string | null;
   holdExpiresAt: string | null;
