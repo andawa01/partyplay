@@ -5,10 +5,12 @@ import {
   updateCategorySchema,
 } from "../schemas/categories";
 import { idParamsSchema } from "../schemas/common";
+import { paginationQuerySchema } from "../lib/pagination";
 import * as categories from "../services/categories";
 
-export async function listCategories(_req: Request, res: Response): Promise<void> {
-  res.json({ data: await categories.listCategories() });
+export async function listCategories(req: Request, res: Response): Promise<void> {
+  const query = paginationQuerySchema.parse(req.query);
+  res.json(await categories.listCategories(query));
 }
 
 export async function getCategory(req: Request, res: Response): Promise<void> {

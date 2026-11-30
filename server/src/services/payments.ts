@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "../config/db";
 import { badRequest, conflict, notFound } from "../lib/api-error";
 import { money } from "../lib/money";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import { normalizeKenyanPhone } from "../lib/phone";
 import type {
   CreatePaymentInput,
@@ -707,22 +708,35 @@ export async function getMpesaAttempt(checkoutRequestId: string) {
 }
 
 /** Payment history plus a net running total and the derived status of the booking. */
-export async function listPayments(bookingId: string) {
+export async function listPayments(bookingId: string, pagination: PaginationQuery) {
   const booking = await loadBooking(db, bookingId);
 
-  const rows = await db.payment.findMany({
-    where: { bookingId },
-    select: paymentFields,
-    orderBy: { createdAt: "asc" },
-  });
+  const [rows, total, allRows] = await Promise.all([
+    db.payment.findMany({
+      where: { bookingId },
+      select: paymentFields,
+      orderBy: { createdAt: "asc" },
+      ...paginationArgs(pagination),
+    }),
+    db.payment.count({ where: { bookingId } }),
+    // Totals cover the whole history, not just the page the admin is looking at.
+    db.payment.findMany({
+      where: { bookingId },
+      select: {
+        status: true,
+        amount: true,
+        refunds: { select: { amount: true } },
+      },
+    }),
+  ]);
 
-  const paidTotal = rows.reduce((sum, row) => {
+  const paidTotal = allRows.reduce((sum, row) => {
     if (row.status !== "PAID" && row.status !== "REFUNDED") {
       return sum;
     }
     return sum.plus(row.amount).minus(refundedAmount(row));
   }, new Prisma.Decimal(0));
-  const refundedTotal = rows.reduce(
+  const refundedTotal = allRows.reduce(
     (sum, row) => sum.plus(refundedAmount(row)),
     new Prisma.Decimal(0),
   );
@@ -730,7 +744,7 @@ export async function listPayments(bookingId: string) {
   return {
     data: rows.map(toPayment),
     meta: {
-      total: rows.length,
+      ...paginationMeta(total, pagination),
       paidTotal: money(paidTotal.isNegative() ? new Prisma.Decimal(0) : paidTotal),
       refundedTotal: money(refundedTotal),
       booking: paymentSummary(booking),

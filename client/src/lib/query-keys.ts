@@ -26,13 +26,21 @@ export const queryKeys = {
   admin: {
     me: () => ["admin", "me"] as const,
     categories: () => ["admin", "categories"] as const,
+    categoriesPage: (page: number, pageSize: number) =>
+      ["admin", "categories", "page", page, pageSize] as const,
     equipment: (filters?: Record<string, unknown>) =>
       ["admin", "equipment", filters ?? {}] as const,
     blackouts: () => ["admin", "blackouts"] as const,
     closures: () => ["admin", "closures"] as const,
     packages: () => ["admin", "packages"] as const,
+    packagesPage: (page: number, pageSize: number) =>
+      ["admin", "packages", "page", page, pageSize] as const,
     offers: () => ["admin", "offers"] as const,
+    offersPage: (page: number, pageSize: number) =>
+      ["admin", "offers", "page", page, pageSize] as const,
     transportProviders: () => ["admin", "transport-providers"] as const,
+    transportProvidersPage: (page: number, pageSize: number) =>
+      ["admin", "transport-providers", "page", page, pageSize] as const,
     bookings: (filters?: object) => ["admin", "bookings", filters ?? {}] as const,
     bookingCounts: (filters?: object) => ["admin", "booking-counts", filters ?? {}] as const,
     booking: (id: string) => ["admin", "booking", id] as const,

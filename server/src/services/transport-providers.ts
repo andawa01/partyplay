@@ -1,5 +1,6 @@
 import { db } from "../config/db";
 import { notFound } from "../lib/api-error";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import type {
   CreateTransportProviderInput,
   UpdateTransportProviderInput,
@@ -16,11 +17,17 @@ const providerFields = {
   updatedAt: true,
 } as const;
 
-export async function listTransportProviders() {
-  return db.transportProvider.findMany({
-    select: providerFields,
-    orderBy: [{ isActive: "desc" }, { name: "asc" }],
-  });
+export async function listTransportProviders(pagination: PaginationQuery) {
+  const [rows, total] = await Promise.all([
+    db.transportProvider.findMany({
+      select: providerFields,
+      orderBy: [{ isActive: "desc" }, { name: "asc" }],
+      ...paginationArgs(pagination),
+    }),
+    db.transportProvider.count(),
+  ]);
+
+  return { data: rows, meta: paginationMeta(total, pagination) };
 }
 
 export async function createTransportProvider(input: CreateTransportProviderInput) {

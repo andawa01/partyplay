@@ -1262,4 +1262,64 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     const twice = await api("POST", `/api/bookings/${code}/cancel`, { body: { phone } });
     expect(twice.status).toBe(409);
   }, 30_000);
+
+  it("returns the same pagination contract on the remaining lists", async () => {
+    // Use a dedicated account: earlier cases change the shared admin's password.
+    const pagerEmail = `smoke-pager-${suffix}@example.test`;
+    const pager = await db.admin.create({
+      data: {
+        email: pagerEmail,
+        name: "Pagination Test",
+        role: "ADMIN",
+        password: await bcrypt.hash("Pager-Password1", 4),
+      },
+    });
+
+    try {
+      const login = await fetch(base + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: pagerEmail, password: "Pager-Password1" }),
+      });
+      const setCookies =
+        (login.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+      const freshCookie = setCookies.find((entry) => entry.startsWith("pt_sess="))?.split(";")[0];
+      expect(login.status).toBe(200);
+      expect(freshCookie).toBeTruthy();
+
+      const listings: Array<{ path: string; cookie?: string }> = [
+        { path: "/api/categories?page=1&pageSize=1" },
+        { path: "/api/packages?page=1&pageSize=1" },
+        { path: "/api/offers?page=1&pageSize=1" },
+        { path: "/api/admin/offers?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/packages?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/transport-providers?page=1&pageSize=1", cookie: freshCookie },
+      ];
+
+      for (const listing of listings) {
+        const response = await api("GET", listing.path, { cookie: listing.cookie });
+        expect(response.status, listing.path).toBe(200);
+        expect(Array.isArray(response.body.data), listing.path).toBe(true);
+        expect((response.body.data as unknown[]).length, listing.path).toBeLessThanOrEqual(1);
+        expect(response.body.meta, listing.path).toMatchObject({
+          page: 1,
+          pageSize: 1,
+        });
+        expect(typeof (response.body.meta as { total: unknown }).total, listing.path).toBe(
+          "number",
+        );
+        expect(typeof (response.body.meta as { totalPages: unknown }).totalPages).toBe("number");
+      }
+
+      const pastTheEnd = await api("GET", "/api/categories?page=999&pageSize=1");
+      expect(pastTheEnd.status).toBe(200);
+      expect(pastTheEnd.body.data).toEqual([]);
+      expect(pastTheEnd.body.meta).toMatchObject({ page: 999, pageSize: 1 });
+
+      const tooLarge = await api("GET", "/api/offers?pageSize=101");
+      expect(tooLarge.status).toBe(400);
+    } finally {
+      await db.admin.delete({ where: { id: pager.id } });
+    }
+  });
 });

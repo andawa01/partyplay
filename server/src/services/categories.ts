@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "../config/db";
 import { conflict, notFound } from "../lib/api-error";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import type { createCategorySchema, updateCategorySchema } from "../schemas/categories";
 import type { z } from "zod";
 
@@ -16,12 +17,19 @@ const categoryDetail = {
   },
 } satisfies Prisma.CategoryInclude;
 
-export async function listCategories() {
-  return db.category.findMany({
-    where: { parentId: null },
-    include: categoryDetail,
-    orderBy: { name: "asc" },
-  });
+export async function listCategories(pagination: PaginationQuery) {
+  const where = { parentId: null };
+  const [rows, total] = await Promise.all([
+    db.category.findMany({
+      where,
+      include: categoryDetail,
+      orderBy: { name: "asc" },
+      ...paginationArgs(pagination),
+    }),
+    db.category.count({ where }),
+  ]);
+
+  return { data: rows, meta: paginationMeta(total, pagination) };
 }
 
 export async function getCategoryBySlug(slug: string) {

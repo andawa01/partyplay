@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import {
   useDeleteTransportProvider,
   useSaveTransportProvider,
-  useTransportProviders,
+  useTransportProvidersPage,
 } from "../../../hooks/use-admin-catalogue";
 import type {
   FieldErrors,
@@ -32,19 +32,22 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   StatusBadge,
   ToggleField,
 } from "./shared";
 
 export function TransportProvidersPanel() {
-  const providers = useTransportProviders();
+  const [page, setPage] = useState(1);
+  const providers = useTransportProvidersPage(page);
   const remove = useDeleteTransportProvider();
   const [editing, setEditing] = useState<TransportProvider | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<TransportProvider | null>(null);
 
-  const rows = providers.data ?? [];
+  const rows = providers.data?.items ?? [];
+  const total = providers.data?.total ?? 0;
 
   return (
     <section aria-labelledby="transport-catalogue-heading">
@@ -52,7 +55,7 @@ export function TransportProvidersPanel() {
         <PanelHeader
           title="Transport providers"
           description="The drivers and vehicles available for deliveries. Phone numbers are stored in local 10-digit form and must be unique."
-          count={rows.length}
+          count={total}
           createLabel="Add provider"
           onCreate={() => setCreating(true)}
         />
@@ -155,6 +158,8 @@ export function TransportProvidersPanel() {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <TransportProviderFormDialog key="new-provider" onClose={() => setCreating(false)} />

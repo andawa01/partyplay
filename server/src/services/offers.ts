@@ -2,6 +2,7 @@ import type { DiscountType, OfferAppliesTo, Prisma } from "@prisma/client";
 
 import { db } from "../config/db";
 import { badRequest, notFound } from "../lib/api-error";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import { money } from "../lib/money";
 import type { CreateOfferInput, UpdateOfferInput } from "../schemas/offers";
 import type { AuditContext } from "./audit";
@@ -40,22 +41,27 @@ function toAdminOffer(row: OfferRow) {
  * Offers are display-only in the MVP (no discount engine), so the public list is just
  * the active ones inside their date window. A null bound means "no limit".
  */
-export async function listOffers() {
+export async function listOffers(pagination: PaginationQuery) {
   const now = new Date();
+  const where = {
+    isActive: true,
+    AND: [
+      { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+      { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
+    ],
+  } satisfies Prisma.OfferWhereInput;
 
-  const offers = await db.offer.findMany({
-    where: {
-      isActive: true,
-      AND: [
-        { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-        { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
-      ],
-    },
-    select: offerFields,
-    orderBy: { createdAt: "desc" },
-  });
+  const [offers, total] = await Promise.all([
+    db.offer.findMany({
+      where,
+      select: offerFields,
+      orderBy: { createdAt: "desc" },
+      ...paginationArgs(pagination),
+    }),
+    db.offer.count({ where }),
+  ]);
 
-  return offers.map(toPublicOffer);
+  return { data: offers.map(toPublicOffer), meta: paginationMeta(total, pagination) };
 }
 
 // ---------------------------------------------------------------------------
@@ -97,17 +103,30 @@ function assertOfferRules(offer: {
   }
 }
 
-export async function listAdminOffers() {
-  const [offers, counts] = await Promise.all([
-    db.offer.findMany({ select: offerFields, orderBy: { createdAt: "desc" } }),
-    db.offerRedemption.groupBy({ by: ["offerId"], _count: { _all: true } }),
+export async function listAdminOffers(pagination: PaginationQuery) {
+  const [offers, total] = await Promise.all([
+    db.offer.findMany({
+      select: offerFields,
+      orderBy: { createdAt: "desc" },
+      ...paginationArgs(pagination),
+    }),
+    db.offer.count(),
   ]);
+
+  const counts = await db.offerRedemption.groupBy({
+    by: ["offerId"],
+    where: { offerId: { in: offers.map((offer) => offer.id) } },
+    _count: { _all: true },
+  });
   const used = new Map(counts.map((row) => [row.offerId, row._count._all]));
 
-  return offers.map((offer) => ({
-    ...toAdminOffer(offer),
-    redemptionCount: used.get(offer.id) ?? 0,
-  }));
+  return {
+    data: offers.map((offer) => ({
+      ...toAdminOffer(offer),
+      redemptionCount: used.get(offer.id) ?? 0,
+    })),
+    meta: paginationMeta(total, pagination),
+  };
 }
 
 export async function getAdminOfferById(id: string) {

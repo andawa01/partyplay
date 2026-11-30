@@ -265,20 +265,22 @@ swapped for Daraja.
 
 ## 5. Phase 4 — Platform and documentation
 
+**Status:** DONE — all items implemented on `fix/phase4-platform`.
+
 ### P4-01 — Pagination on remaining lists
-**Status:** READY · **Effort:** S. Add `page/pageSize` to offers, packages, categories, transport providers and payment lists; return `{ data, meta }` consistently.
+**Status:** DONE · **Effort:** S. Offers, packages, categories, transport providers and payment lists accept `page/pageSize` and return `{ data, meta }` with `total`, `page`, `pageSize` and `totalPages`. The admin catalogue lists have Previous/Next controls.
 
 ### P4-02 — API versioning decision
-**Status:** BLOCKED (D6) · **Effort:** S if adopting. Either mount routers under `/api/v1` with a compatibility alias for one release, or document that unversioned `/api` is the MVP contract.
+**Status:** DONE (D6: no versioning for the MVP) · **Effort:** S. Unversioned `/api` is the documented contract in the root README; there is no `/api/v1` alias, and adding versioning later is recorded as a breaking-change exercise.
 
 ### P4-03 — README, OpenAPI, LICENSE
-**Status:** READY · **Effort:** M. Root README with setup, env, scripts, architecture and auth flow; OpenAPI generated from the Zod schemas or hand-written; add the chosen LICENSE.
+**Status:** DONE · **Effort:** M. Root `README.md` covers setup, environment, scripts, architecture and auth flow. `docs/openapi.yaml` is a hand-written OpenAPI 3 contract, and the project is MIT licensed in `LICENSE`.
 
 ### P4-04 — Retention and purge
-**Status:** BLOCKED (D4) · **Effort:** M. Add a scheduled purge/anonymisation job with dry-run mode and a documented policy. Include backups in the policy.
+**Status:** DONE (D4: 7 years financial, 18 months requests) · **Effort:** M. `server/src/jobs/retention.ts` anonymises stale requests and deletes expired idempotency keys, with a `--dry-run` mode. The policy, schedule and backup implications are in `docs/retention.md`; the production compose stack runs it as the `retention` service.
 
 ### P4-05 — Error and success envelope consistency
-**Status:** READY · **Effort:** S–M. Pick one success shape (`{ data, meta? }`) and apply it to the remaining outliers; keep the existing error envelope.
+**Status:** DONE · **Effort:** S–M. Success is `{ data, meta? }`; lists now carry pagination meta. The error envelope is unchanged. The README documents the operational exceptions (health probe, CSV export, M-Pesa callback, `204`).
 
 ### P4-06 — Catalogue/settings audit
 **Status:** DONE · **Effort:** S · **Depends on:** P1-05. Equipment, package, offer, blackout and settings changes record the actor and before/after snapshots.

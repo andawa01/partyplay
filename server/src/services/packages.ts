@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { db } from "../config/db";
 import { badRequest, conflict, notFound } from "../lib/api-error";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import { money } from "../lib/money";
 import type {
   CreatePackageInput,
@@ -50,14 +51,19 @@ function toPublicPackage(row: PackageRow) {
   };
 }
 
-export async function listPackages() {
-  const rows = await db.package.findMany({
-    where: { isActive: true },
-    select: packageFields,
-    orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
-  });
+export async function listPackages(pagination: PaginationQuery) {
+  const where = { isActive: true };
+  const [rows, total] = await Promise.all([
+    db.package.findMany({
+      where,
+      select: packageFields,
+      orderBy: [{ isFeatured: "desc" }, { name: "asc" }],
+      ...paginationArgs(pagination),
+    }),
+    db.package.count({ where }),
+  ]);
 
-  return rows.map(toPublicPackage);
+  return { data: rows.map(toPublicPackage), meta: paginationMeta(total, pagination) };
 }
 
 export async function getPackageBySlug(slug: string) {
@@ -110,13 +116,17 @@ function toAdminPackage(row: AdminPackageRow) {
   };
 }
 
-export async function listAdminPackages() {
-  const rows = await db.package.findMany({
-    select: adminPackageFields,
-    orderBy: [{ isActive: "desc" }, { name: "asc" }],
-  });
+export async function listAdminPackages(pagination: PaginationQuery) {
+  const [rows, total] = await Promise.all([
+    db.package.findMany({
+      select: adminPackageFields,
+      orderBy: [{ isActive: "desc" }, { name: "asc" }],
+      ...paginationArgs(pagination),
+    }),
+    db.package.count(),
+  ]);
 
-  return rows.map(toAdminPackage);
+  return { data: rows.map(toAdminPackage), meta: paginationMeta(total, pagination) };
 }
 
 export async function getAdminPackageById(id: string) {
