@@ -38,8 +38,9 @@ function toAdminOffer(row: OfferRow) {
 }
 
 /**
- * Offers are display-only in the MVP (no discount engine), so the public list is just
- * the active ones inside their date window. A null bound means "no limit".
+ * The public list is the active offers inside their date window. Code-based offers are
+ * redeemed on the booking form; no-code offers are currently informational only and are
+ * not applied automatically. A null bound means "no limit".
  */
 export async function listOffers(pagination: PaginationQuery) {
   const now = new Date();

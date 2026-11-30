@@ -79,6 +79,7 @@ reconciliation.
 | No emailed or customer-facing invoice | An admin can print a payment receipt or save it as PDF, but there is no emailed invoice, bulk statement or customer-facing payment document. | Medium | M |
 | ~~Payments have no edit history~~ | **Done in P2-04:** payment create, update and delete record the actor plus before/after values in `AuditLog`; the audit row survives deletion. | — | — |
 | ~~Offers are display-only~~ | **Done in P3-05:** promo codes are resolved server-side, capped per code and per customer, and stored as an `OfferRedemption` in the booking transaction. | — | — |
+| No-code offers are not applied | `Offer.code = null` is documented as automatic, but the booking path only resolves a code the customer types. Active no-code offers are published and never discount a booking. Auto-apply the best eligible offer or hide no-code offers from the public list. | High | M |
 | No daily takings / reconciliation report | The dashboard shows a month total; there is no per-day cash-up or method breakdown (cash vs M-Pesa) for closing the day. | Medium | S |
 
 ---

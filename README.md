@@ -198,6 +198,7 @@ dry-run mode and backup implications are documented in
 - [docs/retention.md](docs/retention.md) — retention policy and job
 - [docs/database-spec.md](docs/database-spec.md) — schema intent
 - [docs/fix-plan.md](docs/fix-plan.md) — remediation plan and decisions
+- [docs/production-readiness-2026-11-30.md](docs/production-readiness-2026-11-30.md) — business-logic pass and go-live findings
 
 ## License
 

@@ -371,7 +371,7 @@ async function main() {
   ]);
   console.log("packages ready");
 
-  // ---- Offers (display-only in the MVP: none of these are redeemable in the client) ----
+  // ---- Offers (code-based offers are redeemable; no-code offers are informational only) ----
   await upsertOffer({
     data: {
       slug: "first-booking-discount",

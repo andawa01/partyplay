@@ -346,9 +346,9 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       endDate: futureDates.endDate,
       rentalDays: 2,
       subtotal: "4000.00",
-      discountAmount: "0.00",
+      discountAmount: "600.00",
       transportCharge: "0.00",
-      totalAmount: "4000.00",
+      totalAmount: "3400.00",
     });
     expect((quoted.body.data as { items: unknown[] }).items).toHaveLength(1);
 

@@ -16,8 +16,16 @@ export interface EmailMessage {
   html: string;
 }
 
+const UNSAFE_MAIL_FROM_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'live.com', 'hotmail.com']);
+
 export function isEmailConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
+  const key = process.env.RESEND_API_KEY?.trim();
+  const from = process.env.MAIL_FROM?.trim();
+  if (!key || !from) return false;
+  const domain = from.split('@')[1];
+  if (!domain) return false;
+  if (UNSAFE_MAIL_FROM_DOMAINS.has(domain)) return false;
+  return true;
 }
 
 /** One transport for every message; the caller decides whether the failure is fatal. */
