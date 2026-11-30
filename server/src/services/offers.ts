@@ -39,8 +39,9 @@ function toAdminOffer(row: OfferRow) {
 
 /**
  * The public list is the active offers inside their date window. Code-based offers are
- * redeemed on the booking form; no-code offers are currently informational only and are
- * not applied automatically. A null bound means "no limit".
+ * redeemed on the booking form; no-code offers are automatically applied when the
+ * customer does not supply a promo code, subject to cap and redemption limits. A null
+ * bound means "no limit".
  */
 export async function listOffers(pagination: PaginationQuery) {
   const now = new Date();
