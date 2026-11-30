@@ -100,8 +100,11 @@ export function AvailabilityCalendar({
             const day = byDate.get(date);
             const isPast = date < today;
             const isMaintenance = !isPending && day?.maintenance === true;
+            const isClosed = !isPending && day?.closed === true;
+            const isRestricted = !isPending && day?.restricted === true;
             const isFullyBooked = !isPending && day !== undefined && day.available <= 0;
-            const isUnavailable = isPast || isFullyBooked || day === undefined;
+            const isUnavailable =
+              isPast || isClosed || isRestricted || isFullyBooked || day === undefined;
             const isStart = date === startDate;
             const isEnd = date === endDate;
             const isEndpoint = isStart || isEnd;
@@ -112,11 +115,15 @@ export function AvailabilityCalendar({
               ? "Past date"
               : isPending
                 ? "Loading availability"
-                : isMaintenance
-                  ? "Under maintenance — not bookable"
-                  : isFullyBooked
-                    ? `Fully booked — no ${unitLabel}s free`
-                    : "Availability unknown";
+                : isClosed
+                  ? "Business closed — not bookable"
+                  : isRestricted
+                    ? "Inside the booking notice window"
+                    : isMaintenance
+                      ? "Under maintenance — not bookable"
+                      : isFullyBooked
+                        ? `Fully booked — no ${unitLabel}s free`
+                        : "Availability unknown";
 
             return (
               <button
@@ -147,7 +154,11 @@ export function AvailabilityCalendar({
                     !isUnavailable &&
                     "text-slate-700 hover:bg-blush-50 hover:text-blush-800",
                   isPast && "cursor-not-allowed text-slate-300",
+                  (isClosed || isRestricted) &&
+                    "cursor-not-allowed bg-slate-100 text-slate-400 line-through decoration-slate-300",
                   !isPast &&
+                    !isClosed &&
+                    !isRestricted &&
                     isFullyBooked &&
                     "cursor-not-allowed bg-slate-50 text-slate-400 line-through decoration-slate-300",
                   !isPast &&
@@ -190,10 +201,12 @@ export function AvailabilityCalendar({
           >
             ×
           </span>
-          Fully booked
+          Unavailable
         </span>
       </div>
-      <p className="mt-3 text-xs text-slate-500">Fully booked and past days cannot be selected.</p>
+      <p className="mt-3 text-xs text-slate-500">
+        Past, closed, too-soon and fully booked days cannot be selected.
+      </p>
     </div>
   );
 }

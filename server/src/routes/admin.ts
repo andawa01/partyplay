@@ -3,6 +3,7 @@ import { Router } from "express";
 import * as blackouts from "../controllers/blackouts";
 import * as bookings from "../controllers/bookings";
 import * as categories from "../controllers/categories";
+import * as closures from "../controllers/closures";
 import * as dashboard from "../controllers/dashboard";
 import * as equipment from "../controllers/equipment";
 import * as mpesa from "../controllers/mpesa";
@@ -97,6 +98,10 @@ router.get("/dashboard", asyncHandler(dashboard.getDashboard));
 // Reports include revenue, so they sit with payments rather than with the booking board.
 router.get("/reports", manager, asyncHandler(reports.getReport));
 router.get("/reports/export", manager, asyncHandler(reports.exportReport));
+
+router.get("/closures", asyncHandler(closures.listClosures));
+router.post("/closures", manager, asyncHandler(closures.createClosure));
+router.delete("/closures/:id", manager, asyncHandler(closures.deleteClosure));
 
 router.get("/settings", asyncHandler(site.getSettings));
 router.put("/settings", manager, asyncHandler(site.updateSettings));

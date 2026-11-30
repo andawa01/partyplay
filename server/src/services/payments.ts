@@ -183,6 +183,13 @@ async function lockBooking(tx: Prisma.TransactionClient, bookingId: string): Pro
 
 /** No new payment may take the booking past its total. Overpayment is rejected, not credited. */
 function assertCanAcceptPayment(booking: BookingPaymentRow, amount: Prisma.Decimal): void {
+  // P3-03: a cancelled, rejected or expired booking is closed to new money.
+  if (["CANCELLED", "REJECTED", "EXPIRED"].includes(booking.status)) {
+    throw conflict("A closed booking cannot accept a payment", {
+      bookingStatus: booking.status,
+    });
+  }
+
   const outstanding = booking.totalAmount.minus(booking.paidAmount);
   const amountDue = outstanding.isNegative() ? new Prisma.Decimal(0) : outstanding;
 
@@ -880,6 +887,11 @@ export async function updatePayment(
     }
 
     const markingPaid = input.status === "PAID" && existing.status !== "PAID";
+    if (markingPaid && ["CANCELLED", "REJECTED", "EXPIRED"].includes(existing.booking.status)) {
+      throw conflict("A closed booking cannot accept a payment", {
+        bookingStatus: existing.booking.status,
+      });
+    }
     if (markingPaid) {
       assertCanAcceptPayment(existing.booking, existing.amount);
     }

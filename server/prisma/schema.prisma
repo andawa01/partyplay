@@ -291,11 +291,32 @@ model Offer {
   startsAt      DateTime?
   endsAt        DateTime?
   isActive      Boolean        @default(true)
+  maxRedemptions Int? // null = unlimited; per-code cap (P3-05)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
+  redemptions OfferRedemption[]
+
   @@index([appliesTo, appliesToId])
   @@index([code])
+}
+
+// One row per booking that used a promo code. The unique keys enforce the two caps:
+// one redemption per booking, and one per customer per offer.
+model OfferRedemption {
+  id         String   @id @default(uuid())
+  offerId    String
+  offer      Offer    @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  bookingId  String   @unique
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  code       String
+  createdAt  DateTime @default(now())
+
+  @@unique([offerId, customerId])
+  @@index([code])
+  @@index([offerId])
 }
 
 enum DiscountType {
@@ -323,7 +344,8 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  bookings Booking[]
+  bookings    Booking[]
+  redemptions OfferRedemption[]
 
   @@index([email])
 }
@@ -365,12 +387,19 @@ model Booking {
   // Expired pending bookings must stop consuming stock — enforced by the backend.
   holdExpiresAt DateTime?
 
+  // P3-04: guests are only required when a package is selected; standalone equipment
+  // has no guest limit.
+  guestCount Int?
+  // P3-03: guest reschedules are capped and counted on the row itself.
+  rescheduleCount Int @default(0)
+
   items           BookingItem[]
   packages        PackageBooking[]
   statusHistories BookingStatusHistory[]
   edits           BookingEdit[]
   payments        Payment[]
   stockHolds      StockHold[]
+  offerRedemption OfferRedemption?
 
   @@index([customerId])
   @@index([status])
@@ -573,6 +602,18 @@ model TransportProvider {
 // ---------------------------------------------------------------------------
 // Site settings / business info
 // ---------------------------------------------------------------------------
+
+// Whole-day closures (holidays, staff rest days). Any overlap with a booking range
+// makes that range unbookable, even when every item is free.
+model BusinessClosure {
+  id        String   @id @default(uuid())
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@index([startDate, endDate])
+}
 
 model SiteSetting {
   id                  String   @id @default(uuid())

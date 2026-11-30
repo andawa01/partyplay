@@ -76,8 +76,18 @@ export interface AdminOffer {
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
+  maxRedemptions: number | null;
+  redemptionCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminClosure {
+  id: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  createdAt: string;
 }
 
 export interface AdminBlackout {
@@ -487,6 +497,7 @@ export interface OfferFormValues {
   startsAt: string;
   endsAt: string;
   isActive: boolean;
+  maxRedemptions: string;
 }
 
 export const offerFormSchema = z
@@ -508,6 +519,12 @@ export const offerFormSchema = z
     startsAt: optionalDateTime("Start"),
     endsAt: optionalDateTime("End"),
     isActive: z.boolean(),
+    maxRedemptions: z
+      .string()
+      .trim()
+      .refine((value) => value === "" || /^[1-9]\d*$/.test(value), {
+        message: "Use a whole number of at least 1, or leave blank for unlimited",
+      }),
   })
   .refine((values) => values.discountType !== "PERCENTAGE" || Number(values.discountValue) <= 100, {
     message: "A percentage cannot exceed 100",
@@ -544,6 +561,7 @@ export interface OfferWriteInput {
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
+  maxRedemptions: number | null;
 }
 
 export function emptyOfferForm(): OfferFormValues {
@@ -559,6 +577,7 @@ export function emptyOfferForm(): OfferFormValues {
     startsAt: "",
     endsAt: "",
     isActive: true,
+    maxRedemptions: "",
   };
 }
 
@@ -575,6 +594,7 @@ export function offerToForm(offer: AdminOffer): OfferFormValues {
     startsAt: toDateTimeLocal(offer.startsAt),
     endsAt: toDateTimeLocal(offer.endsAt),
     isActive: offer.isActive,
+    maxRedemptions: offer.maxRedemptions === null ? "" : String(offer.maxRedemptions),
   };
 }
 
@@ -591,6 +611,7 @@ export function offerPayload(values: OfferFormValues): OfferWriteInput {
     startsAt: toIsoOrNull(values.startsAt),
     endsAt: toIsoOrNull(values.endsAt),
     isActive: values.isActive,
+    maxRedemptions: values.maxRedemptions === "" ? null : Number(values.maxRedemptions),
   };
 }
 

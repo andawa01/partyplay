@@ -228,36 +228,36 @@ swapped for Daraja.
 
 ### P3-02 — Business-closed days
 
-- **Status:** READY · **Effort:** M
-- **Files:** new `BusinessClosure` model + migration; availability service; booking creation; admin routes.
+- **Status:** DONE · **Effort:** M
+- **Files:** new `BusinessClosure` model + migration; availability service; booking creation; admin routes; admin catalogue Closed days tab.
 - **Work:** model whole-day or date-range closures (holidays, staff rest days). Block creation and confirmation on those dates; surface them in the calendar.
 - **Acceptance:** a closed day cannot be booked even if equipment is free; reopening a day restores availability without data repair.
 
 ### P3-03 — Customer cancellation and reschedule
 
-- **Status:** BLOCKED (D3) · **Effort:** L
-- **Files:** `server/src/routes/bookings.ts`; `server/src/services/bookings.ts`; booking schema; client status page.
+- **Status:** DONE (D3 default: guest capability) · **Effort:** L
+- **Files:** `server/src/routes/bookings.ts`; `server/src/services/bookings.ts`; booking schema; client status page and guest actions panel.
 - **Work:** guest-capability flow (code + phone/email confirmation) or customer accounts. Enforce cutoff, max reschedules and allowed transitions; record the actor and reason.
 - **Acceptance:** booked→cancelled works once and only before the cutoff; cancelled→paid is impossible; every reschedule is capped and audited.
 
 ### P3-04 — Package guest limits
 
-- **Status:** BLOCKED (D5) · **Effort:** M
-- **Files:** `server/src/schemas/bookings.ts`; `server/src/services/bookings.ts`; pricing.
+- **Status:** DONE (D5 default: block, with guest count) · **Effort:** M
+- **Files:** `server/src/schemas/bookings.ts`; `server/src/services/bookings.ts`; pricing; booking form.
 - **Work:** capture `guestCount`; enforce package min/max; decide whether price changes with guests. If not, at least reject unsuitable packages.
 - **Acceptance:** a package below its minimum or above its maximum cannot be booked; the error names the allowed range.
 
 ### P3-05 — Discount engine and redemption tracking
 
-- **Status:** READY · **Effort:** L
-- **Files:** new `OfferRedemption` model + migration; `server/src/services/pricing.ts`; booking creation; offers service.
+- **Status:** DONE · **Effort:** L
+- **Files:** new `OfferRedemption` model + migration; `server/src/services/discounts.ts`; booking creation and quote; offers service; booking form and offers panel.
 - **Work:** resolve a promo code server-side, validate active window/target, enforce per-code and per-customer caps, store the redemption in the booking transaction, and expose usage counts to admins.
 - **Acceptance:** a code applies once per customer; the cap is enforced under concurrency; an expired or inapplicable code is rejected; the booking stores the discount and the redemption points at it.
 
 ### P3-06 — Double-booking hardening
 
-- **Status:** READY · **Effort:** M
-- **Files:** `server/src/services/bookings.ts`; migration.
+- **Status:** DONE · **Effort:** M
+- **Files:** `server/src/services/bookings.ts`; mixed-set concurrency test in `server/src/app.test.ts`.
 - **Work:** either add a per-equipment advisory lock (one lock per equipment id, acquired in sorted order) or a PostgreSQL exclusion constraint on equipment/date ranges. Keep the current retry loop.
 - **Acceptance:** concurrent requests with overlapping-but-different equipment sets cannot oversell; the existing last-unit test still passes; add a mixed-set concurrency test.
 

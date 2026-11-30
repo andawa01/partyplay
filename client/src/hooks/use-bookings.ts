@@ -47,6 +47,44 @@ export function useBookingLookup() {
   });
 }
 
+export function useGuestCancel() {
+  return useMutation({
+    mutationFn: async ({ code, phone, reason }: { code: string; phone: string; reason?: string }) =>
+      (
+        await apiFetch<PublicBooking>(`/api/bookings/${encodeURIComponent(code)}/cancel`, {
+          method: "POST",
+          body: JSON.stringify({ phone, ...(reason ? { reason } : {}) }),
+        })
+      ).data,
+    retry: false,
+  });
+}
+
+export function useGuestReschedule() {
+  return useMutation({
+    mutationFn: async ({
+      code,
+      phone,
+      startDate,
+      endDate,
+      reason,
+    }: {
+      code: string;
+      phone: string;
+      startDate: string;
+      endDate: string;
+      reason?: string;
+    }) =>
+      (
+        await apiFetch<PublicBooking>(`/api/bookings/${encodeURIComponent(code)}/reschedule`, {
+          method: "POST",
+          body: JSON.stringify({ phone, startDate, endDate, ...(reason ? { reason } : {}) }),
+        })
+      ).data,
+    retry: false,
+  });
+}
+
 export function useCreateBooking() {
   return useMutation({
     mutationFn: async ({

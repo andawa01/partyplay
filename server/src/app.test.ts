@@ -21,6 +21,9 @@ vi.mock("./lib/email", () => ({
 import { createApp } from "./app";
 import { db, ensureClient } from "./config/db";
 import { formatCalendarDate, todayInNairobi } from "./lib/dates";
+import { createBookingRequest } from "./services/bookings";
+import { createClosure, deleteClosure } from "./services/closures";
+import type { CreateBookingInput } from "./schemas/bookings";
 import {
   changePassword,
   issuePasswordResetToken,
@@ -79,6 +82,7 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
   let categoryId: string;
   let equipmentId: string;
   let lastUnitEquipmentId: string | null = null;
+  let mixedSetEquipmentIds: string[] = [];
   const staffAccountIds: string[] = [];
   let baseline: {
     pending: number;
@@ -213,6 +217,9 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     await db.equipment.deleteMany({ where: { id: equipmentId } });
     if (lastUnitEquipmentId) {
       await db.equipment.deleteMany({ where: { id: lastUnitEquipmentId } });
+    }
+    if (mixedSetEquipmentIds.length > 0) {
+      await db.equipment.deleteMany({ where: { id: { in: mixedSetEquipmentIds } } });
     }
     await db.category.deleteMany({ where: { id: categoryId } });
     await db.bookingStatusHistory.deleteMany({ where: { adminId } });
@@ -1113,5 +1120,146 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     });
     expect(activeHolds).toHaveLength(1);
     expect(activeHolds[0]?.quantity).toBe(1);
+  }, 30_000);
+
+  it("serialises requests that overlap on only some of their equipment", async () => {
+    const shared = await db.equipment.create({
+      data: {
+        slug: `smoke-mixed-shared-${suffix}`,
+        name: `Smoke Mixed Shared ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1500.00",
+        inventory: { create: { total: 1 } },
+      },
+    });
+    const extra = await db.equipment.create({
+      data: {
+        slug: `smoke-mixed-extra-${suffix}`,
+        name: `Smoke Mixed Extra ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 1 } },
+      },
+    });
+    mixedSetEquipmentIds = [shared.id, extra.id];
+
+    // Call the service directly: the HTTP limiter would reject the extra requests, and
+    // this test is about the advisory locks, not the public throttle.
+    const request = (equipment: Array<{ equipmentId: string; quantity: number }>) =>
+      createBookingRequest({
+        customer: { name: "Smoke Mixed", phone },
+        startDate: futureDates.startDate,
+        endDate: futureDates.endDate,
+        packages: [],
+        equipment,
+        fulfilmentMethod: "COLLECTION",
+        pickupAddress: "PartyPlay store, Nairobi",
+      } as CreateBookingInput);
+
+    const results = await Promise.allSettled([
+      request([{ equipmentId: shared.id, quantity: 1 }]),
+      request([
+        { equipmentId: shared.id, quantity: 1 },
+        { equipmentId: extra.id, quantity: 1 },
+      ]),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  }, 30_000);
+
+  it("refuses a booking that overlaps a business closure and allows it again after reopening", async () => {
+    const closureEquipment = await db.equipment.create({
+      data: {
+        slug: `smoke-closure-${suffix}`,
+        name: `Smoke Closure ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 3 } },
+      },
+    });
+    mixedSetEquipmentIds.push(closureEquipment.id);
+
+    const closure = await createClosure(
+      {
+        startDate: futureDates.startDate,
+        endDate: futureDates.endDate,
+        reason: "Smoke closure",
+      },
+      adminId,
+    );
+
+    const input = {
+      customer: { name: "Smoke Closure", phone },
+      startDate: futureDates.startDate,
+      endDate: futureDates.endDate,
+      packages: [],
+      equipment: [{ equipmentId: closureEquipment.id, quantity: 1 }],
+      fulfilmentMethod: "COLLECTION",
+      pickupAddress: "PartyPlay store, Nairobi",
+    } as CreateBookingInput;
+
+    await expect(createBookingRequest(input)).rejects.toMatchObject({ status: 400 });
+
+    await deleteClosure(closure.id, adminId);
+
+    const reopened = await createBookingRequest(input);
+    expect(reopened.statusCode).toBe(201);
+  }, 30_000);
+
+  it("lets a guest reschedule once and then cancel before the cutoff", async () => {
+    const changeEquipment = await db.equipment.create({
+      data: {
+        slug: `smoke-guest-change-${suffix}`,
+        name: `Smoke Guest Change ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 3 } },
+      },
+    });
+    mixedSetEquipmentIds.push(changeEquipment.id);
+
+    const created = await createBookingRequest({
+      customer: { name: "Smoke Change", phone },
+      startDate: futureDates.startDate,
+      endDate: futureDates.endDate,
+      packages: [],
+      equipment: [{ equipmentId: changeEquipment.id, quantity: 1 }],
+      fulfilmentMethod: "COLLECTION",
+      pickupAddress: "PartyPlay store, Nairobi",
+    } as CreateBookingInput);
+    const code = (created.body.data as { code: string }).code;
+
+    const newStart = formatCalendarDate(new Date(today.getTime() + 8 * 86_400_000));
+    const newEnd = formatCalendarDate(new Date(today.getTime() + 9 * 86_400_000));
+
+    const moved = await api("POST", `/api/bookings/${code}/reschedule`, {
+      body: { phone, startDate: newStart, endDate: newEnd, reason: "Venue changed" },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body.data).toMatchObject({
+      startDate: newStart,
+      endDate: newEnd,
+      rescheduleCount: 1,
+      canReschedule: false,
+    });
+
+    const again = await api("POST", `/api/bookings/${code}/reschedule`, {
+      body: { phone, startDate: newStart, endDate: newEnd },
+    });
+    expect(again.status).toBe(400);
+
+    const cancelled = await api("POST", `/api/bookings/${code}/cancel`, {
+      body: { phone, reason: "Plans changed" },
+    });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data).toMatchObject({ status: "CANCELLED" });
+
+    const twice = await api("POST", `/api/bookings/${code}/cancel`, { body: { phone } });
+    expect(twice.status).toBe(409);
   }, 30_000);
 });

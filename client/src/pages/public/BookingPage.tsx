@@ -59,6 +59,8 @@ export default function BookingPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [details, setDetails] = useState<BookingDetails>(EMPTY_DETAILS);
+  const [guestCount, setGuestCount] = useState("");
+  const [offerCode, setOfferCode] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof BookingDetails, string>>>({});
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [seedNote, setSeedNote] = useState("");
@@ -199,11 +201,15 @@ export default function BookingPage() {
       equipment: Object.entries(equipmentQuantities)
         .filter(([, quantity]) => quantity > 0)
         .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
+      ...(guestCount.trim() === "" ? {} : { guestCount: Number(guestCount) }),
+      ...(offerCode.trim() === "" ? {} : { offerCode: offerCode.trim() }),
     };
   }, [
     endDate,
     equipmentQuantities,
+    guestCount,
     hasItems,
+    offerCode,
     packageQuantity,
     selectedPackageId,
     startDate,
@@ -289,6 +295,27 @@ export default function BookingPage() {
       return;
     }
 
+    const guests = guestCount.trim() === "" ? undefined : Number(guestCount);
+    if (selectedPackage) {
+      if (guests === undefined || !Number.isInteger(guests) || guests < 1) {
+        setSubmitError(
+          new BookingValidationError("Tell us how many guests are coming for the package."),
+        );
+        return;
+      }
+      const max = selectedPackage.maxQuantity;
+      if (guests < selectedPackage.minQuantity || (max !== null && guests > max)) {
+        const range =
+          max === null
+            ? `at least ${selectedPackage.minQuantity}`
+            : `${selectedPackage.minQuantity}–${max}`;
+        setSubmitError(
+          new BookingValidationError(`"${selectedPackage.name}" is for ${range} guests.`),
+        );
+        return;
+      }
+    }
+
     const parsed = bookingDetailsSchema.safeParse(details);
     if (!parsed.success) {
       const nextErrors: Partial<Record<keyof BookingDetails, string>> = {};
@@ -313,6 +340,8 @@ export default function BookingPage() {
       equipment: Object.entries(equipmentQuantities)
         .filter(([, quantity]) => quantity > 0)
         .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
+      ...(guests === undefined ? {} : { guestCount: guests }),
+      ...(offerCode.trim() === "" ? {} : { offerCode: offerCode.trim() }),
       customer: {
         name: parsed.data.name,
         phone: parsed.data.phone,
@@ -363,6 +392,8 @@ export default function BookingPage() {
     setEquipmentQuantities({});
     setStartDate("");
     setEndDate("");
+    setGuestCount("");
+    setOfferCode("");
     setMonth(currentMonth());
     setDetails(EMPTY_DETAILS);
   }
@@ -476,6 +507,10 @@ export default function BookingPage() {
                 onEquipmentQuantityChange={setEquipmentQuantity}
                 includedUnits={includedUnits}
                 currency={currency}
+                guestCount={guestCount}
+                onGuestCountChange={setGuestCount}
+                offerCode={offerCode}
+                onOfferCodeChange={setOfferCode}
               />
 
               <section

@@ -29,6 +29,7 @@ export const queryKeys = {
     equipment: (filters?: Record<string, unknown>) =>
       ["admin", "equipment", filters ?? {}] as const,
     blackouts: () => ["admin", "blackouts"] as const,
+    closures: () => ["admin", "closures"] as const,
     packages: () => ["admin", "packages"] as const,
     offers: () => ["admin", "offers"] as const,
     transportProviders: () => ["admin", "transport-providers"] as const,

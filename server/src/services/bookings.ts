@@ -5,10 +5,11 @@ import { db } from "../config/db";
 import { ApiError, badRequest, conflict, notFound } from "../lib/api-error";
 import { generateBookingCode, isBookingCode } from "../lib/booking-code";
 import { money } from "../lib/money";
+import { leadTimeProblem } from "../lib/booking-rules";
+import { resolveOffer } from "./discounts";
 import {
   formatCalendarDate,
   isPastDate,
-  nairobiHour,
   parseCalendarDate,
   rentalDays,
   todayInNairobi,
@@ -21,8 +22,10 @@ import type {
   UpdateBookingStatusInput,
   UpdateBookingTransportInput,
 } from "../schemas/bookings";
+import { recordAudit } from "./audit";
 import { findShortages, type DemandLine } from "./availability";
 import { getBlackoutsForRange, serializeBlackout } from "./blackouts";
+import { closureMessage, findClosureOverlap } from "./closures";
 import { assertTransition } from "./booking-status";
 import { expireOverdueBookings } from "./hold-expiry";
 import {
@@ -40,6 +43,7 @@ import {
   type PricedEquipment,
   type PricedPackage,
 } from "./pricing";
+import type { GuestCancelInput, GuestRescheduleInput } from "../schemas/bookings";
 
 /**
  * Booking creation (F6b). Everything that decides whether the request may exist happens
@@ -60,6 +64,10 @@ type Catalogue = {
 
 const SERIALIZATION_ATTEMPTS = 3;
 const CODE_ATTEMPTS = 5;
+
+/** P3-03: guests must decide at least two days out, and may move a booking once. */
+export const CANCELLATION_CUTOFF_HOURS = 48;
+export const MAX_GUEST_RESCHEDULES = 1;
 
 async function loadCatalogue(tx: CatalogueClient, input: BookingSelection): Promise<Catalogue> {
   const equipmentIds = [...new Set(input.equipment.map((line) => line.equipmentId))];
@@ -88,6 +96,8 @@ async function loadCatalogue(tx: CatalogueClient, input: BookingSelection): Prom
             id: true,
             name: true,
             price: true,
+            minQuantity: true,
+            maxQuantity: true,
             isActive: true,
             items: {
               select: {
@@ -157,6 +167,8 @@ async function loadCatalogue(tx: CatalogueClient, input: BookingSelection): Prom
     id: pkg.id,
     name: pkg.name,
     price: Number(pkg.price),
+    minQuantity: pkg.minQuantity,
+    maxQuantity: pkg.maxQuantity,
     items: pkg.items.map((item) => ({
       equipmentId: item.equipmentId,
       equipmentName: item.equipment.name,
@@ -172,6 +184,32 @@ async function loadCatalogue(tx: CatalogueClient, input: BookingSelection): Prom
  * already includes is the same physical unit, so demand is the larger of the two rather
  * than their sum — charging for 2 units while holding 3 would be a lie about stock.
  */
+function assertGuestLimits(
+  input: BookingSelection & { guestCount?: number },
+  catalogue: Catalogue,
+): void {
+  if (input.guestCount === undefined || input.packages.length === 0) {
+    return;
+  }
+
+  for (const line of input.packages) {
+    const pkg = catalogue.packages.find((entry) => entry.id === line.packageId);
+    if (!pkg) {
+      continue;
+    }
+    const max = pkg.maxQuantity;
+    if (input.guestCount < pkg.minQuantity || (max !== null && input.guestCount > max)) {
+      const range = max === null ? `at least ${pkg.minQuantity}` : `${pkg.minQuantity}–${max}`;
+      throw badRequest(`"${pkg.name}" is for ${range} guests`, {
+        packageId: pkg.id,
+        minQuantity: pkg.minQuantity,
+        maxQuantity: max,
+        guestCount: input.guestCount,
+      });
+    }
+  }
+}
+
 function buildDemand(input: BookingSelection, catalogue: Catalogue): Map<string, number> {
   const demand = new Map<string, number>();
 
@@ -341,30 +379,11 @@ export async function createBookingRequest(
   }
 }
 
-/**
- * Lead-time rules are shared by the quote and the write path so the preview cannot accept a
- * date that creation will reject. Both settings are opt-in: 0 notice and no cutoff mean off.
- * After the cutoff, only today and tomorrow close; later dates stay bookable.
- */
-function leadTimeProblem(
-  startDate: Date,
-  settings: { minNoticeHours: number; sameDayCutoffHour: number | null } | null,
-  now: Date = new Date(),
-): string | null {
-  const minNoticeHours = settings?.minNoticeHours ?? 0;
-  if (minNoticeHours > 0 && startDate.getTime() - now.getTime() < minNoticeHours * 3_600_000) {
-    return `Booking start time must be at least ${minNoticeHours} hour(s) in the future`;
+/** One advisory lock per equipment id, taken in sorted order to keep lock ordering stable. */
+async function lockEquipment(tx: BookingTx, equipmentIds: string[]): Promise<void> {
+  for (const equipmentId of equipmentIds) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`equipment:${equipmentId}`}))`;
   }
-
-  const cutoffHour = settings?.sameDayCutoffHour;
-  if (cutoffHour != null && nairobiHour(now) >= cutoffHour) {
-    const tomorrow = new Date(todayInNairobi(now).getTime() + 86_400_000);
-    if (startDate.getTime() <= tomorrow.getTime()) {
-      return "Bookings for today and tomorrow have closed for the day. Please pick a later date.";
-    }
-  }
-
-  return null;
 }
 
 /**
@@ -376,7 +395,8 @@ function leadTimeProblem(
 export async function quoteBookingRequest(input: QuoteBookingInput) {
   const { startDate, endDate, days } = parseBookingRange(input.startDate, input.endDate);
   const catalogue = await loadCatalogue(db, input);
-  const price = priceBooking({
+  assertGuestLimits(input, catalogue);
+  const priceInput = {
     days,
     equipment: input.equipment.map((line) => ({
       equipment: catalogue.equipment.get(line.equipmentId) as BookableEquipment,
@@ -384,7 +404,19 @@ export async function quoteBookingRequest(input: QuoteBookingInput) {
     })),
     packages: input.packages,
     packageCatalogue: catalogue.packages,
-  });
+  };
+  const basePrice = priceBooking(priceInput);
+  const offer = input.offerCode
+    ? await resolveOffer({
+        code: input.offerCode,
+        equipmentIds: input.equipment.map((line) => line.equipmentId),
+        packageIds: input.packages.map((line) => line.packageId),
+        subtotal: basePrice.subtotal,
+      })
+    : null;
+  const price = offer
+    ? priceBooking({ ...priceInput, discountAmount: offer.discountAmount })
+    : basePrice;
   const settings = await db.siteSetting.findFirst({
     select: { minNoticeHours: true, sameDayCutoffHour: true, currency: true },
   });
@@ -392,6 +424,11 @@ export async function quoteBookingRequest(input: QuoteBookingInput) {
   const leadTime = leadTimeProblem(startDate, settings);
   if (leadTime) {
     throw badRequest(leadTime, { startDate: formatCalendarDate(startDate) });
+  }
+
+  const closure = await findClosureOverlap(startDate, endDate);
+  if (closure) {
+    throw badRequest(closureMessage(closure), { startDate: formatCalendarDate(startDate) });
   }
 
   return {
@@ -509,6 +546,7 @@ async function createInTransaction(
   return db.$transaction(
     async (tx) => {
       const catalogue = await loadCatalogue(tx, input);
+      assertGuestLimits(input, catalogue);
       const demand = buildDemand(input, catalogue);
       const equipmentIds = [...demand.keys()].sort();
 
@@ -516,9 +554,7 @@ async function createInTransaction(
       // two requests for the same last unit cannot both pass the shortage check.
       // `$executeRaw` is required: the lock function returns void, which `$queryRaw`
       // cannot deserialize.
-      if (equipmentIds.length > 0) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${equipmentIds.join(",")}))`;
-      }
+      await lockEquipment(tx, equipmentIds);
 
       const shortages = await findShortages({
         equipmentIds,
@@ -545,7 +581,7 @@ async function createInTransaction(
         );
       }
 
-      const price = priceBooking({
+      const priceInput = {
         days,
         equipment: input.equipment.map((line) => ({
           // loadCatalogue guarantees every requested id is present and active.
@@ -554,7 +590,22 @@ async function createInTransaction(
         })),
         packages: input.packages,
         packageCatalogue: catalogue.packages,
-      });
+      };
+      const basePrice = priceBooking(priceInput);
+      const offer = input.offerCode
+        ? await resolveOffer(
+            {
+              code: input.offerCode,
+              equipmentIds: input.equipment.map((line) => line.equipmentId),
+              packageIds: input.packages.map((line) => line.packageId),
+              subtotal: basePrice.subtotal,
+            },
+            tx,
+          )
+        : null;
+      const price = offer
+        ? priceBooking({ ...priceInput, discountAmount: offer.discountAmount })
+        : basePrice;
 
       const settings = await tx.siteSetting.findFirst({
         select: {
@@ -569,12 +620,36 @@ async function createInTransaction(
 
       const leadTime = leadTimeProblem(startDate, settings);
       if (leadTime) {
-        throw conflict(leadTime, { startDate: formatCalendarDate(startDate) });
+        throw badRequest(leadTime, { startDate: formatCalendarDate(startDate) });
+      }
+
+      const closure = await findClosureOverlap(startDate, endDate, tx);
+      if (closure) {
+        throw badRequest(closureMessage(closure), { startDate: formatCalendarDate(startDate) });
       }
 
       const expiresAt = new Date(Date.now() + holdMinutes * 60_000);
 
       const customer = await resolveCustomer(tx, input.customer);
+
+      if (offer) {
+        // Serialise redemptions per code so the cap cannot be beaten by concurrency.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`offer:${offer.code}`}))`;
+
+        const used = await tx.offerRedemption.count({ where: { offerId: offer.offerId } });
+        if (offer.maxRedemptions !== null && used >= offer.maxRedemptions) {
+          throw badRequest("That promo code has reached its limit", { code: offer.code });
+        }
+
+        const alreadyUsed = await tx.offerRedemption.findUnique({
+          where: { offerId_customerId: { offerId: offer.offerId, customerId: customer.id } },
+        });
+        if (alreadyUsed) {
+          throw badRequest("That promo code has already been used on this account", {
+            code: offer.code,
+          });
+        }
+      }
 
       const booking = await tx.booking.create({
         data: {
@@ -588,6 +663,7 @@ async function createInTransaction(
           pickupAddress: input.pickupAddress ?? null,
           notes: input.notes ?? null,
           specialRequests: input.specialRequests ?? null,
+          guestCount: input.guestCount ?? null,
           totalAmount: price.totalAmount.toFixed(2),
           transportCharge: price.transportCharge.toFixed(2),
           discountAmount: price.discountAmount.toFixed(2),
@@ -606,6 +682,17 @@ async function createInTransaction(
       });
 
       await writeBookingSnapshots(tx, booking.id, price);
+
+      if (offer) {
+        await tx.offerRedemption.create({
+          data: {
+            offerId: offer.offerId,
+            bookingId: booking.id,
+            customerId: customer.id,
+            code: offer.code,
+          },
+        });
+      }
 
       if (equipmentIds.length > 0) {
         await tx.stockHold.createMany({
@@ -690,6 +777,7 @@ export async function getBookingByCode(rawCode: string) {
       status: true,
       startDate: true,
       endDate: true,
+      rescheduleCount: true,
       fulfilmentMethod: true,
       holdExpiresAt: true,
       totalAmount: true,
@@ -699,6 +787,7 @@ export async function getBookingByCode(rawCode: string) {
       currency: true,
       notes: true,
       specialRequests: true,
+      guestCount: true,
       dropoffAddress: true,
       pickupAddress: true,
       createdAt: true,
@@ -735,6 +824,9 @@ export async function getBookingByCode(rawCode: string) {
     booking.status === "PENDING" &&
     booking.holdExpiresAt !== null &&
     booking.holdExpiresAt.getTime() <= Date.now();
+  const hoursUntilStart = (booking.startDate.getTime() - Date.now()) / 3_600_000;
+  const open = booking.status === "PENDING" || booking.status === "CONFIRMED";
+  const beforeCutoff = hoursUntilStart >= CANCELLATION_CUTOFF_HOURS;
 
   return {
     code: booking.code,
@@ -772,6 +864,12 @@ export async function getBookingByCode(rawCode: string) {
     currency: booking.currency,
     notes: booking.notes,
     specialRequests: booking.specialRequests,
+    guestCount: booking.guestCount,
+    rescheduleCount: booking.rescheduleCount,
+    canCancel: open && beforeCutoff,
+    canReschedule: open && beforeCutoff && booking.rescheduleCount < MAX_GUEST_RESCHEDULES,
+    cancellationCutoffHours: CANCELLATION_CUTOFF_HOURS,
+    maxReschedules: MAX_GUEST_RESCHEDULES,
     dropoffAddress: booking.dropoffAddress,
     pickupAddress: booking.pickupAddress,
     holdExpiresAt: booking.holdExpiresAt?.toISOString() ?? null,
@@ -779,6 +877,219 @@ export async function getBookingByCode(rawCode: string) {
     createdAt: booking.createdAt.toISOString(),
     notice: bookingNotice(booking.status),
   };
+}
+
+async function loadGuestBooking(client: BookingTx, rawCode: string, phone: string) {
+  const code = rawCode.trim().toUpperCase();
+  if (!isBookingCode(code)) {
+    throw notFound("No booking matches that code");
+  }
+
+  const booking = await client.booking.findUnique({
+    where: { code },
+    select: {
+      id: true,
+      code: true,
+      status: true,
+      startDate: true,
+      endDate: true,
+      rescheduleCount: true,
+      customerId: true,
+      customer: { select: { id: true, name: true, email: true, phone: true } },
+    },
+  });
+
+  if (!booking || booking.customer.phone !== phone) {
+    // The same 404 for an unknown code and a mismatched phone keeps the endpoint opaque.
+    throw notFound("No booking matches that code and phone number");
+  }
+  if (booking.status !== "PENDING" && booking.status !== "CONFIRMED") {
+    throw conflict("Only pending or confirmed bookings can be changed", {
+      status: booking.status,
+    });
+  }
+
+  const hoursUntilStart = (booking.startDate.getTime() - Date.now()) / 3_600_000;
+  if (hoursUntilStart < CANCELLATION_CUTOFF_HOURS) {
+    throw badRequest(
+      `Changes close ${CANCELLATION_CUTOFF_HOURS} hours before the start date. Please contact us.`,
+      {
+        startDate: formatCalendarDate(booking.startDate),
+        cancellationCutoffHours: CANCELLATION_CUTOFF_HOURS,
+      },
+    );
+  }
+
+  return booking;
+}
+
+/** P3-03: guest cancellation. The code and phone are checked before any write. */
+export async function cancelBookingAsGuest(rawCode: string, input: GuestCancelInput) {
+  const cancelled = await db.$transaction(
+    async (tx) => {
+      const booking = await loadGuestBooking(tx, rawCode, input.phone);
+      const now = new Date();
+
+      const guard = await tx.booking.updateMany({
+        where: { id: booking.id, status: booking.status },
+        data: { status: "CANCELLED", cancelledAt: now },
+      });
+      if (guard.count === 0) {
+        throw conflict("The booking changed while it was being cancelled", {
+          from: booking.status,
+          to: "CANCELLED",
+        });
+      }
+
+      await tx.stockHold.updateMany({
+        where: { bookingId: booking.id, status: "ACTIVE" },
+        data: { status: "RELEASED", releasedAt: now },
+      });
+      await tx.bookingStatusHistory.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: booking.status,
+          toStatus: "CANCELLED",
+          reason: input.reason ?? "Cancelled by customer",
+          note: "Guest cancelled the booking",
+        },
+      });
+
+      await recordAudit({
+        actorType: "CUSTOMER",
+        actorId: booking.customerId,
+        action: "booking.cancelled",
+        entityType: "Booking",
+        entityId: booking.id,
+        metadata: {
+          reason: input.reason ?? null,
+          before: {
+            status: booking.status,
+            startDate: formatCalendarDate(booking.startDate),
+            endDate: formatCalendarDate(booking.endDate),
+          },
+          after: { status: "CANCELLED" },
+        },
+      });
+
+      return booking;
+    },
+    { isolationLevel: "Serializable", timeout: 10_000 },
+  );
+
+  await notifyBookingStatusChanged(
+    {
+      id: cancelled.id,
+      code: cancelled.code,
+      customerName: cancelled.customer.name,
+      customerEmail: cancelled.customer.email,
+      customerPhone: cancelled.customer.phone,
+      startDate: cancelled.startDate,
+      endDate: cancelled.endDate,
+      totalAmount: "0.00",
+      currency: "KES",
+      holdExpiresAt: null,
+    },
+    "CANCELLED",
+    input.reason ?? null,
+  );
+
+  return getBookingByCode(rawCode);
+}
+
+/** P3-03: guest reschedule. Same duration only, capped and re-checked against stock. */
+export async function rescheduleBookingAsGuest(rawCode: string, input: GuestRescheduleInput) {
+  const { startDate, endDate } = parseBookingRange(input.startDate, input.endDate);
+  const requestedDays = rentalDays(startDate, endDate);
+
+  await db.$transaction(
+    async (tx) => {
+      const booking = await loadGuestBooking(tx, rawCode, input.phone);
+
+      if (booking.rescheduleCount >= MAX_GUEST_RESCHEDULES) {
+        throw badRequest(
+          `This booking can be rescheduled ${MAX_GUEST_RESCHEDULES} time${MAX_GUEST_RESCHEDULES === 1 ? "" : "s"} only. Please contact us.`,
+          { maxReschedules: MAX_GUEST_RESCHEDULES },
+        );
+      }
+
+      if (requestedDays !== rentalDays(booking.startDate, booking.endDate)) {
+        throw badRequest("Keep the same number of rental days when rescheduling", {
+          rentalDays: rentalDays(booking.startDate, booking.endDate),
+        });
+      }
+
+      const settings = await tx.siteSetting.findFirst({
+        select: { minNoticeHours: true, sameDayCutoffHour: true },
+      });
+      const leadTime = leadTimeProblem(startDate, settings);
+      if (leadTime) {
+        throw badRequest(leadTime, { startDate: formatCalendarDate(startDate) });
+      }
+
+      const closure = await findClosureOverlap(startDate, endDate, tx);
+      if (closure) {
+        throw badRequest(closureMessage(closure), { startDate: formatCalendarDate(startDate) });
+      }
+
+      const demand = await bookingDemand(tx, booking.id);
+      const equipmentIds = demand.map((line) => line.equipmentId).sort();
+      await lockEquipment(tx, equipmentIds);
+
+      const shortages = await findShortages({
+        equipmentIds,
+        startDate,
+        endDate,
+        excludeBookingId: booking.id,
+        client: tx,
+        demand,
+      });
+      if (shortages.length > 0) {
+        throw conflict("Not enough stock for the new dates", {
+          startDate: formatCalendarDate(startDate),
+          endDate: formatCalendarDate(endDate),
+          shortages,
+        });
+      }
+
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: { startDate, endDate, rescheduleCount: { increment: 1 } },
+      });
+      await tx.bookingStatusHistory.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: booking.status,
+          toStatus: booking.status,
+          reason: input.reason ?? "Rescheduled by customer",
+          note: `Dates changed from ${formatCalendarDate(booking.startDate)}–${formatCalendarDate(booking.endDate)} to ${formatCalendarDate(startDate)}–${formatCalendarDate(endDate)}`,
+        },
+      });
+      await recordAudit({
+        actorType: "CUSTOMER",
+        actorId: booking.customerId,
+        action: "booking.rescheduled",
+        entityType: "Booking",
+        entityId: booking.id,
+        metadata: {
+          reason: input.reason ?? null,
+          before: {
+            startDate: formatCalendarDate(booking.startDate),
+            endDate: formatCalendarDate(booking.endDate),
+            rescheduleCount: booking.rescheduleCount,
+          },
+          after: {
+            startDate: formatCalendarDate(startDate),
+            endDate: formatCalendarDate(endDate),
+            rescheduleCount: booking.rescheduleCount + 1,
+          },
+        },
+      });
+    },
+    { isolationLevel: "Serializable", timeout: 10_000 },
+  );
+
+  return getBookingByCode(rawCode);
 }
 
 function bookingNotice(status: BookingStatus): string | null {
@@ -1285,6 +1596,14 @@ export async function updateBookingDetails(
             });
           }
 
+          const closure = await findClosureOverlap(startDate, endDate, tx);
+          if (closure) {
+            throw conflict(closureMessage(closure), {
+              startDate: formatCalendarDate(startDate),
+              endDate: formatCalendarDate(endDate),
+            });
+          }
+
           if (startDate.getTime() !== booking.startDate.getTime() && isPastDate(startDate)) {
             throw badRequest("startDate has already passed", {
               startDate: formatCalendarDate(startDate),
@@ -1296,9 +1615,7 @@ export async function updateBookingDetails(
           const demand = buildDemand(input, catalogue);
           const equipmentIds = [...demand.keys()].sort();
 
-          if (equipmentIds.length > 0) {
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${equipmentIds.join(",")}))`;
-          }
+          await lockEquipment(tx, equipmentIds);
 
           const shortages = await findShortages({
             equipmentIds,
@@ -1551,9 +1868,15 @@ export async function changeBookingStatus(
         booking.status === "PENDING" && holdLapsed(booking.holdExpiresAt, booking.stockHolds);
 
       if (input.status === "CONFIRMED") {
-        if (equipmentIds.length > 0) {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${equipmentIds.join(",")}))`;
+        const closure = await findClosureOverlap(booking.startDate, booking.endDate, tx);
+        if (closure) {
+          throw conflict(closureMessage(closure), {
+            startDate: formatCalendarDate(booking.startDate),
+            endDate: formatCalendarDate(booking.endDate),
+          });
         }
+
+        await lockEquipment(tx, equipmentIds);
 
         // A hold reserves stock, but it does not override a maintenance blackout added
         // after the request arrived. Check this even when the hold is still live.
