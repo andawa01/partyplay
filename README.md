@@ -162,8 +162,9 @@ ownership with the booking code plus the phone number on the booking.
 - **Error envelope:** `{ "error": "message", "code": "MACHINE_CODE", "details"?: ... }`.
   Validation errors use `VALIDATION_ERROR` with flattened Zod details.
 - **Pagination:** list endpoints accept `page` (>= 1, default 1) and `pageSize`
-  (1–100, default 100) and return the pagination `meta` above. This applies to equipment,
-  bookings, payments, offers, packages, categories and transport providers.
+  (1–100) and return the pagination `meta` above. This applies to equipment, bookings,
+  payments, offers, packages, categories and transport providers. The default page size
+  is 100, except public equipment and the admin booking board, which default to 20.
 - **Idempotency:** booking creation and payment recording accept `Idempotency-Key`
   (8–128 URL-safe characters). A replay returns the original response; the same key with a
   different body returns `409`.
@@ -171,7 +172,8 @@ ownership with the booking code plus the phone number on the booking.
   the container health check; report CSV export returns a file; the M-Pesa callback returns
   Daraja's `{ ResultCode, ResultDesc }`; `204` responses have no body.
 
-The hand-written OpenAPI 3 contract is [docs/openapi.yaml](docs/openapi.yaml).
+The hand-written OpenAPI 3 contract is [docs/openapi.yaml](docs/openapi.yaml). It covers
+the public API and every current admin route.
 
 ## Data retention
 
@@ -191,11 +193,12 @@ dry-run mode and backup implications are documented in
 
 ## More documentation
 
-- [docs/openapi.yaml](docs/openapi.yaml) — API contract
+- [docs/openapi.yaml](docs/openapi.yaml) — complete API contract (public + admin)
 - [docs/operations.md](docs/operations.md) — production deploy, backups, restore, logging
 - [docs/retention.md](docs/retention.md) — retention policy and job
 - [docs/database-spec.md](docs/database-spec.md) — schema intent
 - [docs/fix-plan.md](docs/fix-plan.md) — remediation plan and decisions
+- [docs/production-readiness-2026-11-30.md](docs/production-readiness-2026-11-30.md) — business-logic pass and go-live findings
 
 ## License
 

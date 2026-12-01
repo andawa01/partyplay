@@ -346,9 +346,9 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       endDate: futureDates.endDate,
       rentalDays: 2,
       subtotal: "4000.00",
-      discountAmount: "0.00",
+      discountAmount: "600.00",
       transportCharge: "0.00",
-      totalAmount: "4000.00",
+      totalAmount: "3400.00",
     });
     expect((quoted.body.data as { items: unknown[] }).items).toHaveLength(1);
 
@@ -1288,9 +1288,12 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       expect(freshCookie).toBeTruthy();
 
       const listings: Array<{ path: string; cookie?: string }> = [
+        { path: "/api/equipment?page=1&pageSize=1" },
         { path: "/api/categories?page=1&pageSize=1" },
         { path: "/api/packages?page=1&pageSize=1" },
         { path: "/api/offers?page=1&pageSize=1" },
+        { path: "/api/admin/bookings?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/equipment?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/offers?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/packages?page=1&pageSize=1", cookie: freshCookie },
         { path: "/api/admin/transport-providers?page=1&pageSize=1", cookie: freshCookie },

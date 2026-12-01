@@ -6,7 +6,7 @@ import { ApiError, badRequest, conflict, notFound } from "../lib/api-error";
 import { generateBookingCode, isBookingCode } from "../lib/booking-code";
 import { money } from "../lib/money";
 import { leadTimeProblem } from "../lib/booking-rules";
-import { resolveOffer } from "./discounts";
+import { resolveAutomaticOffer, resolveOffer } from "./discounts";
 import {
   formatCalendarDate,
   isPastDate,
@@ -413,7 +413,11 @@ export async function quoteBookingRequest(input: QuoteBookingInput) {
         packageIds: input.packages.map((line) => line.packageId),
         subtotal: basePrice.subtotal,
       })
-    : null;
+    : await resolveAutomaticOffer({
+        equipmentIds: input.equipment.map((line) => line.equipmentId),
+        packageIds: input.packages.map((line) => line.packageId),
+        subtotal: basePrice.subtotal,
+      });
   const price = offer
     ? priceBooking({ ...priceInput, discountAmount: offer.discountAmount })
     : basePrice;
@@ -592,7 +596,7 @@ async function createInTransaction(
         packageCatalogue: catalogue.packages,
       };
       const basePrice = priceBooking(priceInput);
-      const offer = input.offerCode
+      const requestedOffer = input.offerCode
         ? await resolveOffer(
             {
               code: input.offerCode,
@@ -603,9 +607,6 @@ async function createInTransaction(
             tx,
           )
         : null;
-      const price = offer
-        ? priceBooking({ ...priceInput, discountAmount: offer.discountAmount })
-        : basePrice;
 
       const settings = await tx.siteSetting.findFirst({
         select: {
@@ -631,25 +632,52 @@ async function createInTransaction(
       const expiresAt = new Date(Date.now() + holdMinutes * 60_000);
 
       const customer = await resolveCustomer(tx, input.customer);
+      let offer =
+        requestedOffer ??
+        (await resolveAutomaticOffer(
+          {
+            equipmentIds: input.equipment.map((line) => line.equipmentId),
+            packageIds: input.packages.map((line) => line.packageId),
+            subtotal: basePrice.subtotal,
+          },
+          tx,
+          customer.id,
+        ));
 
       if (offer) {
-        // Serialise redemptions per code so the cap cannot be beaten by concurrency.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`offer:${offer.code}`}))`;
+        // Serialise redemptions per offer so the cap cannot be beaten by concurrency.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`offer:${offer.offerId}`}))`;
 
         const used = await tx.offerRedemption.count({ where: { offerId: offer.offerId } });
-        if (offer.maxRedemptions !== null && used >= offer.maxRedemptions) {
-          throw badRequest("That promo code has reached its limit", { code: offer.code });
-        }
-
         const alreadyUsed = await tx.offerRedemption.findUnique({
           where: { offerId_customerId: { offerId: offer.offerId, customerId: customer.id } },
         });
-        if (alreadyUsed) {
-          throw badRequest("That promo code has already been used on this account", {
-            code: offer.code,
-          });
+
+        if (offer.isAutomatic) {
+          // The quote cannot know this customer or win the race for the last capped
+          // redemption. Fall back to the undiscounted price rather than rejecting an
+          // otherwise valid booking.
+          if (
+            (offer.maxRedemptions !== null && used >= offer.maxRedemptions) ||
+            alreadyUsed !== null
+          ) {
+            offer = null;
+          }
+        } else {
+          if (offer.maxRedemptions !== null && used >= offer.maxRedemptions) {
+            throw badRequest("That promo code has reached its limit", { code: offer.code });
+          }
+          if (alreadyUsed) {
+            throw badRequest("That promo code has already been used on this account", {
+              code: offer.code,
+            });
+          }
         }
       }
+
+      const price = offer
+        ? priceBooking({ ...priceInput, discountAmount: offer.discountAmount })
+        : basePrice;
 
       const booking = await tx.booking.create({
         data: {
@@ -1816,7 +1844,12 @@ export async function listAdminBookings(query: AdminBookingListQuery) {
 
   return {
     data: rows.map(toAdminBookingSummary),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 

@@ -35,6 +35,10 @@ block.
 
 These are the only true blockers. Everything else can be sequenced without an answer.
 
+**Resolved:** all six decisions use the defaults below — D1 Daraja-shaped simulation,
+D2 double-submit CSRF, D3 guest capability, D4 7-year financial / 18-month request
+retention, D5 block with a captured guest count, D6 no API versioning for the MVP.
+
 | ID | Decision | Default if you do not decide | Why it matters |
 |---|---|---|---|
 | D1 | Is the M-Pesa simulation in scope, or is the real Daraja integration next? | Build a Daraja-shaped **simulation** first, with a clean swap point. | The audit found no simulation at all. The plan below assumes a simulation is built. |
@@ -217,6 +221,7 @@ swapped for Daraja.
 
 ## 4. Phase 3 — Booking rules
 
+**Status:** DONE — merged in PR #48.
 **Goal:** close the gaps between what the business promises and what the server allows.
 
 ### P3-01 — Lead time
@@ -265,7 +270,8 @@ swapped for Daraja.
 
 ## 5. Phase 4 — Platform and documentation
 
-**Status:** DONE — all items implemented on `fix/phase4-platform`.
+**Status:** DONE — all items implemented on `fix/phase4-platform` in commit `d27690e`;
+pending merge.
 
 ### P4-01 — Pagination on remaining lists
 **Status:** DONE · **Effort:** S. Offers, packages, categories, transport providers and payment lists accept `page/pageSize` and return `{ data, meta }` with `total`, `page`, `pageSize` and `totalPages`. The admin catalogue lists have Previous/Next controls.
@@ -274,10 +280,10 @@ swapped for Daraja.
 **Status:** DONE (D6: no versioning for the MVP) · **Effort:** S. Unversioned `/api` is the documented contract in the root README; there is no `/api/v1` alias, and adding versioning later is recorded as a breaking-change exercise.
 
 ### P4-03 — README, OpenAPI, LICENSE
-**Status:** DONE · **Effort:** M. Root `README.md` covers setup, environment, scripts, architecture and auth flow. `docs/openapi.yaml` is a hand-written OpenAPI 3 contract, and the project is MIT licensed in `LICENSE`.
+**Status:** DONE · **Effort:** M. Root `README.md` covers setup, environment, scripts, architecture and auth flow. `docs/openapi.yaml` is a hand-written OpenAPI 3 contract covering the public API and every current admin route (76 operations, checked against `server/src/routes`). The project is MIT licensed in `LICENSE`; confirm the license choice before release.
 
 ### P4-04 — Retention and purge
-**Status:** DONE (D4: 7 years financial, 18 months requests) · **Effort:** M. `server/src/jobs/retention.ts` anonymises stale requests and deletes expired idempotency keys, with a `--dry-run` mode. The policy, schedule and backup implications are in `docs/retention.md`; the production compose stack runs it as the `retention` service.
+**Status:** DONE (D4: 7 years financial, 18 months requests) · **Effort:** M. `server/src/jobs/retention.ts` anonymises stale requests, deletes expired idempotency keys and expires audit logs after 7 years, with a `--dry-run` mode. The policy, schedule and backup implications are in `docs/retention.md`; the production compose stack runs it as the `retention` service.
 
 ### P4-05 — Error and success envelope consistency
 **Status:** DONE · **Effort:** S–M. Success is `{ data, meta? }`; lists now carry pagination meta. The error envelope is unchanged. The README documents the operational exceptions (health probe, CSV export, M-Pesa callback, `204`).
@@ -323,7 +329,7 @@ Plus phase-specific evidence:
 | 1 | HTTP tests for CSRF, lockout, password-change revocation; header assertions; no default credentials in a fresh clone. |
 | 2 | A real Daraja sample callback fixture succeeds; duplicate callback is a no-op; double-submit produces one row; audit rows exist for every payment mutation. |
 | 3 | Fixed-clock lead-time tests; closed-day rejection; cancellation/reschedule transition tests; concurrent mixed-set booking test; discount cap concurrency test. |
-| 4 | Pagination contracts on every list; OpenAPI validates; fresh-database migration deploy; retention dry-run report. |
+| 4 | Pagination contract tests on the remaining lists; Redocly lint passes for `docs/openapi.yaml`; retention dry-run report. CI's empty-database migration job covers schema drift. |
 
 ---
 

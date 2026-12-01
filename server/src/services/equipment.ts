@@ -95,7 +95,12 @@ export async function listEquipment(query: EquipmentListQuery) {
       ...toSummary(row),
       ...(availability ? { available: availability.get(row.id) ?? 0 } : {}),
     })),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 
@@ -227,7 +232,12 @@ export async function listAdminEquipment(query: EquipmentListQuery) {
 
   return {
     data: rows.map(toAdminEquipment),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 
