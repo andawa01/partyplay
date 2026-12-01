@@ -6,6 +6,7 @@ import { db } from "./config/db";
 import { csrfProtection } from "./middleware/csrf";
 import { errorHandler, notFoundHandler, requestId } from "./middleware/error";
 import { requestLogger } from "./middleware/request-logger";
+import path from "node:path";
 import { securityHeaders } from "./middleware/security-headers";
 import adminRouter from "./routes/admin";
 import authRouter from "./routes/auth";
@@ -67,8 +68,30 @@ export function createApp(): Express {
   app.use("/api/payments", mpesaRouter);
   app.use("/api/site", siteRouter);
 
-  // Anything under /api that reached this point matched no route.
+    // Unknown API routes must return the API's normal 404 response,
+  // rather than falling through to the React application.
   app.use("/api", notFoundHandler);
+
+  // Serve the production React build from the same application.
+  // server/dist -> project root -> client/dist
+  const clientDistPath = path.resolve(__dirname, "../../client/dist");
+
+  app.use(express.static(clientDistPath));
+
+  // Support React Router routes when users refresh or open a page directly.
+  // Only GET and HEAD requests should receive the React application.
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return next();
+    }
+
+    res.sendFile(path.join(clientDistPath, "index.html"), (error) => {
+      if (error) {
+        next(error);
+      }
+    });
+  });
+
   app.use(errorHandler);
 
   return app;
