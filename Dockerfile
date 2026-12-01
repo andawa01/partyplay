@@ -48,4 +48,4 @@ USER node
 
 EXPOSE 4000
 
-CMD ["node", "server/dist/index.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy --schema server/prisma/schema.prisma && exec node server/dist/index.js"]
