@@ -68,7 +68,7 @@ export function createApp(): Express {
   app.use("/api/payments", mpesaRouter);
   app.use("/api/site", siteRouter);
 
-    // Unknown API routes must return the API's normal 404 response,
+  // Unknown API routes must return the API's normal 404 response,
   // rather than falling through to the React application.
   app.use("/api", notFoundHandler);
 

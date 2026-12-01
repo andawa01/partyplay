@@ -1,4 +1,3 @@
-
 import type { NextFunction, Request, Response } from "express";
 
 export function securityHeaders(req: Request, res: Response, next: NextFunction): void {
@@ -24,10 +23,7 @@ export function securityHeaders(req: Request, res: Response, next: NextFunction)
   }
 
   if (process.env.NODE_ENV === "production") {
-    res.setHeader(
-      "Strict-Transport-Security",
-      "max-age=31536000; includeSubDomains",
-    );
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
 
   next();
