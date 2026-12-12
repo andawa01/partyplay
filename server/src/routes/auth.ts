@@ -35,6 +35,13 @@ const forgotPasswordRateLimiter = createRateLimiter({
   message: "Too many reset emails requested. Try again in a few minutes.",
 });
 
+/** Slows guessing the current password through a stolen session. */
+const changePasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: "Too many password change attempts. Try again in a few minutes.",
+});
+
 router.post("/login", loginRateLimiter, asyncHandler(login));
 
 router.post("/forgot-password", forgotPasswordRateLimiter, asyncHandler(forgotPassword));
@@ -45,6 +52,6 @@ router.post("/logout", requireAdmin, asyncHandler(logout));
 
 router.get("/me", requireAdmin, asyncHandler(me));
 
-router.post("/password", requireAdmin, asyncHandler(changePassword));
+router.post("/password", changePasswordRateLimiter, requireAdmin, asyncHandler(changePassword));
 
 export default router;
