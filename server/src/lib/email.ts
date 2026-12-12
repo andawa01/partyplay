@@ -16,27 +16,90 @@ export interface EmailMessage {
   html: string;
 }
 
-export function isEmailConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.MAIL_FROM?.trim());
+type EmailProvider = "brevo" | "resend";
+
+/**
+ * Brevo wins when its key is set. That matters because Resend in test mode only
+ * delivers to the account owner's address, while Brevo can send to anyone once the
+ * sender address is verified.
+ */
+function activeProvider(): EmailProvider | null {
+  if (process.env.BREVO_API_KEY?.trim()) return "brevo";
+  if (process.env.RESEND_API_KEY?.trim()) return "resend";
+  return null;
 }
 
-/** One transport for every message; the caller decides whether the failure is fatal. */
-export async function sendEmail({ to, subject, text, html }: EmailMessage): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const from = process.env.MAIL_FROM?.trim();
-  if (!apiKey || !from) {
-    throw new Error("RESEND_API_KEY and MAIL_FROM must be set to send email.");
-  }
+export function isEmailConfigured(): boolean {
+  return Boolean(activeProvider() && process.env.MAIL_FROM?.trim());
+}
 
-  const resend = new Resend(apiKey);
-  const { error } = await resend.emails.send({ from, to, subject, text, html });
+/** MAIL_FROM is either `name@example.com` or `Name <name@example.com>`. */
+function parseFrom(raw: string): { email: string; name?: string } {
+  const match = raw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  if (match) return { email: match[2].trim(), name: match[1] || undefined };
+  return { email: raw.trim() };
+}
+
+/** Brevo's transaction API. A 201 is success; anything else is an error with a message. */
+async function sendWithBrevo(message: EmailMessage): Promise<void> {
+  const sender = parseFrom(process.env.MAIL_FROM!.trim());
+  const name = process.env.MAIL_FROM_NAME?.trim() || sender.name;
+
+  const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      "api-key": process.env.BREVO_API_KEY!.trim(),
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender: { email: sender.email, ...(name ? { name } : {}) },
+      to: [{ email: message.to }],
+      subject: message.subject,
+      htmlContent: message.html,
+      textContent: message.text,
+    }),
+  });
+
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    let reason = body;
+    try {
+      reason = (JSON.parse(body) as { message?: string }).message ?? body;
+    } catch {
+      // Keep the raw body when Brevo answers with something other than JSON.
+    }
+    throw new Error(`Brevo rejected the email (${response.status}): ${reason || "no detail"}`);
+  }
+}
+
+async function sendWithResend(message: EmailMessage): Promise<void> {
+  const resend = new Resend(process.env.RESEND_API_KEY!.trim());
+  const { error } = await resend.emails.send({
+    from: process.env.MAIL_FROM!.trim(),
+    ...message,
+  });
 
   if (error) {
     throw new Error(`Resend rejected the email: ${error.message}`);
   }
 }
 
-/** Sends through Resend; callers deliberately do not expose send failures to the client. */
+/** One transport for every message; the caller decides whether the failure is fatal. */
+export async function sendEmail(message: EmailMessage): Promise<void> {
+  const provider = activeProvider();
+  if (!provider || !process.env.MAIL_FROM?.trim()) {
+    throw new Error("Set BREVO_API_KEY (or RESEND_API_KEY) and MAIL_FROM to send email.");
+  }
+
+  if (provider === "brevo") {
+    await sendWithBrevo(message);
+    return;
+  }
+  await sendWithResend(message);
+}
+
+/** Sends through the configured provider; callers deliberately do not expose send failures. */
 export async function sendPasswordResetEmail({
   to,
   name,

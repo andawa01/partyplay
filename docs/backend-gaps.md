@@ -117,7 +117,7 @@ single business (no separate tenant), which is correct for this deployment.
 | Gap | Why it matters | Risk | Effort |
 |---|---|---|---|
 | ~~No staff accounts~~ | **Done in F14:** the owner creates separate `ADMIN` and `STAFF` accounts instead of sharing a password. Disabling an account ends its sessions immediately; the last active owner cannot be demoted or disabled. | — | — |
-| Reset email depends on Resend | Self-service reset works once `RESEND_API_KEY` and `MAIL_FROM` are configured. Without them the request endpoint returns `503`; the server CLI still works as a fallback. | Low | S |
+| Reset email depends on Brevo/Resend | Self-service reset works once `BREVO_API_KEY` (or `RESEND_API_KEY`) and `MAIL_FROM` are configured. Without them the request endpoint returns `503`; the server CLI still works as a fallback. | Low | S |
 | Partial session revocation | Logout clears only the current cookie. Password reset bumps `Admin.sessionVersion` and revokes every existing session, but there is no per-session list or remote sign-out. | Low | M |
 | No two-factor authentication | One password protects all customer and payment data. | Medium | M |
 | Admin routes are unthrottled | Only login and public booking routes are limited. A stolen session can be used at full speed. | Low | S |

@@ -282,8 +282,8 @@ dependencies in the list are done.
   SHA-256 hash, expires the link after 30 minutes, invalidates the admin's previous unused
   links and sends a frontend URL with the token in the URL fragment (`#token=…`) so it
   never reaches server logs or a Referer.
-- Reset email is sent through Resend. Set `RESEND_API_KEY` and `MAIL_FROM` (a verified
-  sender/domain) in `server/.env`; when unset, the endpoint returns a clear `503` and the
+- Reset email is sent through Brevo, with Resend as a fallback. Set `BREVO_API_KEY` and
+  `MAIL_FROM` (a verified sender address) in `server/.env`; when unset, the endpoint returns a clear `503` and the
   UI explains that email delivery is not configured.
 - `npm run admin:reset-link -- owner@example.com` remains a server-side fallback for
   recovery when email is unavailable.
@@ -720,7 +720,8 @@ sends password resets (`server/src/lib/email.ts`); the copy lives in
 
 **Rules**
 
-- Sending is skipped entirely when `RESEND_API_KEY` or `MAIL_FROM` is unset. Unlike
+- Sending is skipped entirely when no provider key (`BREVO_API_KEY` or `RESEND_API_KEY`)
+  or `MAIL_FROM` is unset. Unlike
   password reset, a booking never fails because email is unavailable; the API behaves as
   before and only the email is missing.
 - `Customer.email` is optional. A customer without one is not emailed; the owner still
