@@ -53,11 +53,11 @@ export async function sendPasswordResetEmail({
 
   await sendEmail({
     to,
-    subject: "Reset your PartyPlay admin password",
+    subject: "Reset your Bounciellepartyevents admin password",
     text: [
       greeting,
       "",
-      "A password reset was requested for your PartyPlay admin account.",
+      "A password reset was requested for your Bounciellepartyevents admin account.",
       "",
       `Choose a new password: ${resetUrl}`,
       "",
@@ -66,9 +66,9 @@ export async function sendPasswordResetEmail({
     ].join("\n"),
     html: `
       <div style="font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;max-width:560px;margin:0 auto;padding:24px">
-        <p style="font-size:20px;font-weight:700;color:#0369a1;margin:0 0 20px">PartyPlay Admin</p>
+        <p style="font-size:20px;font-weight:700;color:#0369a1;margin:0 0 20px">Bounciellepartyevents Admin</p>
         <p>${escapeHtml(greeting)}</p>
-        <p>A password reset was requested for your PartyPlay admin account.</p>
+        <p>A password reset was requested for your Bounciellepartyevents admin account.</p>
         <p style="margin:28px 0">
           <a href="${safeUrl}" style="display:inline-block;background:#0369a1;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600">
             Choose a new password

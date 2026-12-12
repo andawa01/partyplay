@@ -122,7 +122,7 @@ describe("AdminLoginPage", () => {
         data: {
           id: "admin-1",
           email: "owner@partyplay.co.ke",
-          name: "PartyPlay Owner",
+          name: "Bounciellepartyevents Owner",
           role: "OWNER",
         },
       });

@@ -159,7 +159,7 @@ export default function AdminLayout() {
           <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-white">
             <PartyPopper aria-hidden="true" className="size-4" />
           </span>
-          PartyPlay <span className="text-brand-700">Admin</span>
+          Bounciellepartyevents <span className="text-brand-700">Admin</span>
         </NavLink>
         <button
           type="button"
@@ -197,7 +197,7 @@ export default function AdminLayout() {
             <span className="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm">
               <PartyPopper aria-hidden="true" className="size-5" />
             </span>
-            PartyPlay <span className="text-brand-700">Admin</span>
+            Bounciellepartyevents <span className="text-brand-700">Admin</span>
           </NavLink>
           {nav}
           <div className="mt-6">{sidebarFooter}</div>
@@ -209,7 +209,7 @@ export default function AdminLayout() {
               <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-400">
                 Owner workspace
               </p>
-              <p className="text-sm font-semibold text-slate-700">PartyPlay admin</p>
+              <p className="text-sm font-semibold text-slate-700">Bounciellepartyevents admin</p>
             </div>
             <Badge variant="outline" className="gap-1">
               <ShieldCheck aria-hidden="true" className="size-3" />

@@ -95,7 +95,7 @@ function ReceiptDocument({
   businessContact: string;
 }) {
   const paidOn = payment.paidAt ?? payment.createdAt;
-  const recordedBy = payment.paidBy?.name ?? payment.paidBy?.email ?? "PartyPlay admin";
+  const recordedBy = payment.paidBy?.name ?? payment.paidBy?.email ?? "Bounciellepartyevents admin";
 
   return (
     <article className="receipt-sheet rounded-2xl border border-slate-200 bg-white p-4 text-slate-800 sm:p-7">

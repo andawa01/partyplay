@@ -103,7 +103,7 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     return {
       ...range,
       fulfilmentMethod: "COLLECTION",
-      pickupAddress: "PartyPlay store, Nairobi",
+      pickupAddress: "Bounciellepartyevents store, Nairobi",
       customer: { name: "Smoke Test", phone },
     };
   }

@@ -8,7 +8,7 @@ import {
 } from "./booking-emails";
 
 const facts: BookingEmailFacts = {
-  businessName: "PartyPlay",
+  businessName: "Bounciellepartyevents",
   code: "PP-7K2M9Q",
   customerName: "Amina",
   customerPhone: "0712345678",

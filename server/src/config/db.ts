@@ -26,7 +26,7 @@ async function createClient() {
   } catch (error) {
     console.error("database connection failed:", error);
     throw new Error(
-      "PartyPlay API could not connect to the database. Check DATABASE_URL and that PostgreSQL is running.",
+      "Bounciellepartyevents API could not connect to the database. Check DATABASE_URL and that PostgreSQL is running.",
       { cause: error },
     );
   }

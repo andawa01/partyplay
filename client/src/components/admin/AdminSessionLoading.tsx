@@ -18,7 +18,7 @@ export function AdminSessionLoading({ label = "Checking your session…" }: { la
         <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-white text-brand-700 shadow-lg">
           <ShieldCheck aria-hidden="true" className="size-6" />
         </span>
-        <p className="mt-4 text-lg font-semibold text-white">PartyPlay Admin</p>
+        <p className="mt-4 text-lg font-semibold text-white">Bounciellepartyevents Admin</p>
         <p className="mt-1 flex items-center justify-center gap-2 text-sm text-slate-400">
           <Loader2 aria-hidden="true" className="size-4 animate-spin" />
           {label}
