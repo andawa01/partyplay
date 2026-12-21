@@ -10,6 +10,10 @@ it consumes, and what must be true before the slice is accepted. The backend is 
 of truth for prices, availability and booking state — the client renders what it is given
 and never recalculates money to decide a total.
 
+**Completed:** C1–C11 shipped. Phase 3 later superseded product decisions #1/#2 and added
+guest cancellation/rescheduling. This document is the historical slice record; §7 has the
+superseded notes and `fix-plan.md` §4 is authoritative for current booking behaviour.
+
 ---
 
 ## 1. Starting state (verified)
@@ -169,9 +173,10 @@ inventory, price, "check dates" entry point. Empty and no-results states distinc
 ### C4 — Packages and offers — `GET /api/packages`, `GET /api/packages/:slug`, `GET /api/offers`
 
 Package cards showing what is included (server-provided items, not hardcoded), price and
-minimum quantity; offers rendered as display-only promotions. No "redeem" or discount CTA
-while the backend has no redemption path — an offer must not promise a discount the
-booking cannot apply. **Done when** the packages page content is entirely server-driven.
+minimum quantity; offers rendered as display-only promotions at the time. No "redeem" or
+discount CTA while the backend had no redemption path — an offer must not promise a
+discount the booking cannot apply. **Superseded by P3-05:** the current form has a promo
+code. **Done when** the packages page content is entirely server-driven.
 
 **Shipped (`feat/c4-packages-offers`):**
 
@@ -180,14 +185,16 @@ booking cannot apply. **Done when** the packages page content is entirely server
   server-provided included items (first three, then "+N more"); the detail page lists every
   item with a link back to that equipment.
 - No guest count appears anywhere, and `minQuantity`/`maxQuantity` are not rendered — the
-  package is priced per package, per product decision #1.
+  package is priced per package, per product decision #1. **Superseded by P3-04:** the
+  booking form now captures the guest count and the server enforces the package range.
 - The home page shows up to three featured packages (`isFeatured`) with the same cards and
   a link to the full package list. The section is omitted when nothing is featured or the
   request fails, so the hero never waits on it.
-- `/offers` is display-only. Cards show the discount, the server description, what the
-  offer applies to and its validity window. There is no redeem/apply CTA and no promo code
-  is displayed; a page note says the online request does not apply discounts and the owner
-  confirms any offer by phone or WhatsApp.
+- `/offers` is display-only at this slice. Cards show the discount, the server
+  description, what the offer applies to and its validity window. There is no redeem/apply
+  CTA and no promo code is displayed; a page note says the online request does not apply
+  discounts and the owner confirms any offer by phone or WhatsApp. **Superseded by
+  P3-05:** the booking form now accepts a promo code and the server applies it.
 - The package CTA links to `/booking?package=<slug>`; C6 reads the preselection and owns
   availability and pricing.
 - States: loading skeletons, error with retry, empty packages, empty offers, and a friendly
@@ -256,7 +263,9 @@ two bookings.
   `409 CONFLICT` names the short items; `429` explains the wait; a network failure shows one
   "nothing was submitted" message and re-enables the button. The create mutation is never
   retried automatically.
-- No guest count is introduced; packages remain priced per package.
+- No guest count is introduced at this slice; packages remain priced per package.
+  **Superseded by P3-04:** the current form requires a guest count when a package is
+  selected.
 - C7 adds the status page for a saved code.
 
 ### C7 — Booking status page — `GET /api/bookings/:code`
@@ -567,15 +576,17 @@ is for focused component tests, not a requirement to test every routine edit.
 
 ## 7. Product decisions (settled 15 November 2026)
 
-These were open questions; they are now decided so the UI copy and navigation can be
-finalised. Each can still be revisited, but the client work proceeds on these defaults.
+These were open questions at the time; most are now decided so the UI copy and navigation
+can be finalised. **Superseded 30 November 2026:** Phase 3 reversed decisions 1 and 2 and
+extended decision 4; the rows below show the current behaviour. The remaining decisions
+still hold.
 
 | # | Question | Decision | Consequence for the client |
 |---|---|---|---|
-| 1 | Guest count is not captured by the API (deferred D5) | **Omit it.** Do not ask for or validate a party size anywhere in the booking flow. | Package cards show name, included items and price only; no "suits X–Y guests" badge, even if the catalogue stores `minQuantity`/`maxQuantity`. |
-| 2 | Offers cannot be redeemed | **Promotional-only.** The offers page stays, but every offer is labelled as a promotion with its validity dates and has no redeem/apply/discount CTA. | No coupon field on the booking form; no price line that implies a discount was applied. |
+| 1 | Guest count is not captured by the API (deferred D5) | **Now captured and enforced (P3-04).** A booking with a package asks for the party size and the server enforces the package min/max. | The booking form has a guest-count field; errors name the allowed range. Standalone equipment does not ask for a count. |
+| 2 | Offers cannot be redeemed | **Now redeemable (P3-05).** The booking form has a promo-code field; the server resolves the code, window, target and caps and returns the discount in the quote. | The estimate and booking totals show the applied discount; admins can see redemption usage. |
 | 3 | No online payment | **Pending-request wording only.** The success screen says the request was received and is pending owner confirmation; no "pay now" or payment method selector. | Booking success copy: reference code, hold expiry, "we will confirm by phone or WhatsApp". |
-| 4 | Booking code is the only credential | **Manual entry only.** The status page is reached by typing the code; the code is never put in a shareable URL or query string. | Route is `/booking/status` with a code field; no `/booking/status/:code` route and no code in links. |
+| 4 | Booking code is the only credential | **Manual entry only, plus a phone/email check for changes (P3-03).** The status page is reached by typing the code; the code is never put in a shareable URL or query string. Cancelling or rescheduling requires the phone/email on the booking. | Route is `/booking/status` with a code field; no `/booking/status/:code` route and no code in links. Guest actions are gated by the confirmation field. |
 | 5 | Images are URLs with no upload | **Cloudinary uploads (C12).** The original fallback was an external URL field; that has been replaced by signed upload, preview, replace and remove controls. | Admin equipment/package forms upload directly to Cloudinary; public cards keep the image fallback when an asset fails to load. |
 | 6 | Are "Offers" and package detail premature? | **Keep both.** Offers page ships as a promotions list; package detail page ships showing included items and price. | Full navigation (`Home, Equipment, Packages, Offers, Booking, Contact`) ships at launch. |
 

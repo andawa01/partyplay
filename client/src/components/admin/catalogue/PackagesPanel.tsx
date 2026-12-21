@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import {
   useAdminEquipment,
-  useAdminPackages,
+  useAdminPackagesPage,
   useDeletePackage,
   useSavePackage,
 } from "../../../hooks/use-admin-catalogue";
@@ -37,6 +37,7 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   StatusBadge,
   ToggleField,
@@ -44,14 +45,16 @@ import {
 } from "./shared";
 
 export function PackagesPanel({ currency }: { currency: string }) {
-  const packages = useAdminPackages();
+  const [page, setPage] = useState(1);
+  const packages = useAdminPackagesPage(page);
   const equipment = useAdminEquipment();
   const remove = useDeletePackage();
   const [editing, setEditing] = useState<AdminPackage | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AdminPackage | null>(null);
 
-  const rows = packages.data ?? [];
+  const rows = packages.data?.items ?? [];
+  const total = packages.data?.total ?? 0;
   const equipmentRows = equipment.data?.items ?? [];
 
   return (
@@ -60,7 +63,7 @@ export function PackagesPanel({ currency }: { currency: string }) {
         <PanelHeader
           title="Packages"
           description="Bundles priced per package. Edit the included equipment here; the public package page updates immediately."
-          count={rows.length}
+          count={total}
           createLabel="Add package"
           onCreate={() => setCreating(true)}
         />
@@ -177,6 +180,8 @@ export function PackagesPanel({ currency }: { currency: string }) {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <PackageFormDialog

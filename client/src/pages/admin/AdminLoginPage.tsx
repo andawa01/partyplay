@@ -129,6 +129,11 @@ export default function AdminLoginPage() {
               {rateLimited ? (
                 <p className="mt-2 text-xs">Wait a few minutes before trying again.</p>
               ) : null}
+              {invalidCredentials ? (
+                <p className="mt-2 text-xs">
+                  After five failed attempts, sign-in is locked for 15 minutes.
+                </p>
+              ) : null}
             </Alert>
           ) : null}
 

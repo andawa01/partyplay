@@ -2,7 +2,7 @@ import { Folder, Pencil, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import {
-  useAdminCategories,
+  useAdminCategoriesPage,
   useDeleteCategory,
   useSaveCategory,
 } from "../../../hooks/use-admin-catalogue";
@@ -29,21 +29,24 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   ToggleField,
   nativeSelectClassName,
 } from "./shared";
 
 export function CategoriesPanel() {
-  const categories = useAdminCategories();
+  const [page, setPage] = useState(1);
+  const categories = useAdminCategoriesPage(page);
   const remove = useDeleteCategory();
   const [editing, setEditing] = useState<AdminCategory | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AdminCategory | null>(null);
 
-  const rows = flattenCategories(categories.data ?? []);
+  const roots = categories.data?.items ?? [];
+  const rows = flattenCategories(roots);
+  const total = categories.data?.total ?? 0;
   const nameById = new Map(rows.map((category) => [category.id, category.name]));
-  const roots = categories.data ?? [];
 
   return (
     <section aria-labelledby="category-catalogue-heading">
@@ -51,7 +54,7 @@ export function CategoriesPanel() {
         <PanelHeader
           title="Categories"
           description="The groups customers browse on the equipment page. A parent category can contain a small set of child categories."
-          count={rows.length}
+          count={total}
           createLabel="Add category"
           onCreate={() => setCreating(true)}
         />
@@ -148,6 +151,8 @@ export function CategoriesPanel() {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <CategoryFormDialog key="new-category" roots={roots} onClose={() => setCreating(false)} />

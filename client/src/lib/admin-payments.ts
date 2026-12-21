@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { BookingStatus, PaymentStatus } from "./bookings";
+import { KENYAN_PHONE_ERROR, normalizeKenyanPhone } from "./phone";
 
 export type PaymentMethod = "MANUAL" | "MPESA" | "BANK_TRANSFER" | "CASH" | "OTHER";
 
@@ -28,6 +29,13 @@ export interface PaymentRow {
   createdAt: string;
   updatedAt: string;
   paidBy: { id: string; name: string | null; email: string } | null;
+  payerPhone?: string | null;
+  checkoutRequestId?: string | null;
+  merchantRequestId?: string | null;
+  resultCode?: number | null;
+  resultDesc?: string | null;
+  mpesaReceiptNumber?: string | null;
+  callbackReceivedAt?: string | null;
   refundedAmount: string;
   refundableAmount: string;
   refunds: PaymentRefund[];
@@ -59,6 +67,20 @@ export interface PaymentMutationResult {
 export interface PaymentDeleteResult {
   deletedPaymentId: string;
   booking: BookingPaymentSummary;
+}
+
+export interface MpesaStkPushResponse {
+  MerchantRequestID: string;
+  CheckoutRequestID: string;
+  ResponseCode: string;
+  ResponseDescription: string;
+  CustomerMessage: string;
+}
+
+export type MpesaSimulationOutcome = "SUCCESS" | "FAILED";
+
+export interface MpesaSimulationResult extends PaymentMutationResult {
+  duplicate: boolean;
 }
 
 export const paymentMethodMeta: Record<PaymentMethod, { label: string; hint: string }> = {
@@ -145,6 +167,43 @@ export interface PaymentWriteInput {
   providerRef: string | null;
   paidAt: string | null;
   description: string | null;
+}
+
+export interface MpesaRequestFormValues {
+  amount: string;
+  phone: string;
+}
+
+export const mpesaRequestSchema = z.object({
+  amount: z
+    .string()
+    .trim()
+    .min(1, "Enter the amount to request")
+    .refine(
+      (value) =>
+        /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) > 0 && Number(value) <= 99_999_999.99,
+      "Use an amount greater than 0 with up to 2 decimals",
+    ),
+  phone: z
+    .string()
+    .trim()
+    .min(1, "Enter the customer's M-Pesa phone")
+    .refine((value) => normalizeKenyanPhone(value) !== null, KENYAN_PHONE_ERROR)
+    .transform((value) => normalizeKenyanPhone(value) as string),
+});
+
+export function emptyMpesaRequest(amountDue: string, phone: string | null): MpesaRequestFormValues {
+  return { amount: amountDue, phone: phone ?? "" };
+}
+
+export function mpesaRequestPayload(values: MpesaRequestFormValues): {
+  amount: number;
+  phone: string;
+} {
+  return {
+    amount: Number(values.amount),
+    phone: normalizeKenyanPhone(values.phone) ?? values.phone,
+  };
 }
 
 export function emptyPaymentForm(): PaymentFormValues {

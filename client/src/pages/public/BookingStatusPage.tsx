@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { BookingStatusView, bookingStatusLabel } from "../../components/booking/BookingStatusView";
+import { GuestBookingActions } from "../../components/booking/GuestBookingActions";
 import { Button } from "../../components/ui/button";
 import { ErrorState } from "../../components/ui/error-state";
 import { Input } from "../../components/ui/input";
@@ -265,11 +266,14 @@ export default function BookingStatusPage() {
           ) : null}
 
           {lookup.data && !lookup.error ? (
-            <BookingStatusView
-              booking={lookup.data}
-              onRefresh={refresh}
-              isRefreshing={lookup.isPending}
-            />
+            <>
+              <BookingStatusView
+                booking={lookup.data}
+                onRefresh={refresh}
+                isRefreshing={lookup.isPending}
+              />
+              <GuestBookingActions booking={lookup.data} onChanged={refresh} />
+            </>
           ) : null}
         </div>
       </div>

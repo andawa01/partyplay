@@ -1,7 +1,10 @@
+import { useEffect } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useAdminSession } from "../../hooks/use-auth";
 import { isApiError } from "../../lib/api";
+import { queryKeys } from "../../lib/query-keys";
 import { ErrorState } from "../ui/error-state";
 import { AdminSessionLoading } from "./AdminSessionLoading";
 
@@ -12,7 +15,21 @@ import { AdminSessionLoading } from "./AdminSessionLoading";
  */
 export function RequireAdmin() {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const session = useAdminSession();
+
+  useEffect(() => {
+    function handleUnauthorized() {
+      // Drop stale booking/payment data before the session check redirects to login.
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] === "admin" && query.queryKey[1] !== "me",
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.admin.me() });
+    }
+
+    window.addEventListener("partyplay:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("partyplay:unauthorized", handleUnauthorized);
+  }, [queryClient]);
 
   if (session.isPending) {
     return <AdminSessionLoading />;

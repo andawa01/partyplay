@@ -6,7 +6,9 @@ import { parseCalendarDate } from "../lib/dates";
 import { money } from "../lib/money";
 import type { EquipmentListQuery } from "../schemas/catalogue";
 import type { CreateEquipmentInput, UpdateEquipmentInput } from "../schemas/equipment";
+import type { AuditContext } from "./audit";
 import { getAvailability } from "./availability";
+import { auditCatalogueChange, equipmentAuditSnapshot } from "./catalogue-audit";
 import { destroyManagedImage } from "./cloudinary";
 import { expireOverdueBookings } from "./hold-expiry";
 
@@ -93,7 +95,12 @@ export async function listEquipment(query: EquipmentListQuery) {
       ...toSummary(row),
       ...(availability ? { available: availability.get(row.id) ?? 0 } : {}),
     })),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 
@@ -225,7 +232,12 @@ export async function listAdminEquipment(query: EquipmentListQuery) {
 
   return {
     data: rows.map(toAdminEquipment),
-    meta: { total, page: query.page, pageSize: query.pageSize },
+    meta: {
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+    },
   };
 }
 
@@ -237,15 +249,38 @@ export async function getAdminEquipmentById(id: string) {
   return toAdminEquipment(row);
 }
 
-export async function createEquipment(input: CreateEquipmentInput) {
+export async function createEquipment(
+  input: CreateEquipmentInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   await assertCategoryExists(input.categoryId);
 
   const created = await db.equipment.create({ data: input, select: { id: true } });
-  return getAdminEquipmentById(created.id);
+  const result = await getAdminEquipmentById(created.id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.equipment.created",
+    entityType: "Equipment",
+    entityId: created.id,
+    before: null,
+    after: await equipmentAuditSnapshot(created.id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
-export async function updateEquipmentById(id: string, input: UpdateEquipmentInput) {
+export async function updateEquipmentById(
+  id: string,
+  input: UpdateEquipmentInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const existing = await assertEquipmentExists(id);
+  const before = await equipmentAuditSnapshot(id);
+
   if (input.categoryId) {
     await assertCategoryExists(input.categoryId);
   }
@@ -262,24 +297,69 @@ export async function updateEquipmentById(id: string, input: UpdateEquipmentInpu
     await destroyManagedImage(existing.imagePublicId);
   }
 
-  return getAdminEquipmentById(id);
+  const result = await getAdminEquipmentById(id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.equipment.updated",
+    entityType: "Equipment",
+    entityId: id,
+    before,
+    after: await equipmentAuditSnapshot(id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
 /** Deactivation is the delete: bookings keep their rows, the public list stops showing it. */
-export async function deactivateEquipmentById(id: string): Promise<void> {
+export async function deactivateEquipmentById(
+  id: string,
+  adminId: string,
+  auditContext: AuditContext = {},
+): Promise<void> {
   await assertEquipmentExists(id);
+  const before = await equipmentAuditSnapshot(id);
   await db.equipment.update({ where: { id }, data: { isActive: false } });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.equipment.deactivated",
+    entityType: "Equipment",
+    entityId: id,
+    before,
+    after: await equipmentAuditSnapshot(id),
+    context: auditContext,
+  });
 }
 
-export async function setInventoryTotal(id: string, total: number) {
+export async function setInventoryTotal(
+  id: string,
+  total: number,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   await assertEquipmentExists(id);
+  const before = await equipmentAuditSnapshot(id);
 
-  return db.equipmentInventory.upsert({
+  const result = await db.equipmentInventory.upsert({
     where: { equipmentId: id },
     update: { total },
     create: { equipmentId: id, total },
     select: { equipmentId: true, total: true },
   });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.equipment.inventory.updated",
+    entityType: "Equipment",
+    entityId: id,
+    before,
+    after: await equipmentAuditSnapshot(id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
 async function assertEquipmentExists(

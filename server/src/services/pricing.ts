@@ -51,6 +51,9 @@ export type PricedPackage = {
   id: string;
   name: string;
   price: number;
+  /** Guest limits (P3-04); informational for pricing, enforced at booking time. */
+  minQuantity: number;
+  maxQuantity: number | null;
   items: PricedPackageItem[];
 };
 

@@ -22,8 +22,37 @@ export interface SiteSettings {
   tiktokUrl: string | null;
   xUrl: string | null;
   defaultDurationDays: number;
+  minNoticeHours: number;
+  sameDayCutoffHour: number | null;
   currency: string;
   transportProviders: SiteTransportProvider[];
+}
+
+/** `GET /api/admin/settings` — the public row plus operational fields and the row id. */
+export interface AdminSiteSettings {
+  id: string;
+  businessName: string;
+  contactPhone: string | null;
+  contactWhatsApp: string | null;
+  contactEmail: string | null;
+  address: string | null;
+  aboutText: string | null;
+  facebookUrl: string | null;
+  instagramUrl: string | null;
+  tiktokUrl: string | null;
+  xUrl: string | null;
+  defaultDurationDays: number;
+  holdMinutes: number;
+  minNoticeHours: number;
+  sameDayCutoffHour: number | null;
+  currency: string;
+  updatedAt: string;
+}
+
+/** The booking-rule fields the Settings page edits in Phase 3. */
+export interface BookingRulesInput {
+  minNoticeHours: number;
+  sameDayCutoffHour: number | null;
 }
 
 /**
@@ -42,6 +71,8 @@ export const SITE_FALLBACK: SiteSettings = {
   tiktokUrl: null,
   xUrl: null,
   defaultDurationDays: 1,
+  minNoticeHours: 0,
+  sameDayCutoffHour: null,
   currency: "KES",
   transportProviders: [],
 };

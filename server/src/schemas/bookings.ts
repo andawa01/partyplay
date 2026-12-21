@@ -28,6 +28,16 @@ const bookingRangeSchema = {
   endDate: z.string().trim().min(1).max(32),
   packages: z.array(packageLineSchema).max(20).default([]),
   equipment: z.array(equipmentLineSchema).max(50).default([]),
+  /** P3-04: required when a package is selected; packages are booked for a guest count. */
+  guestCount: z.number().int().min(1).max(10_000).optional(),
+  /** P3-05: optional promo code, resolved server-side against the catalogue. */
+  offerCode: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .transform((value) => value.toUpperCase())
+    .optional(),
 };
 
 function addSelectionIssues(
@@ -67,6 +77,14 @@ export const createBookingSchema = z
   })
   .superRefine((input, ctx) => {
     addSelectionIssues(input, ctx);
+
+    if (input.packages.length > 0 && input.guestCount === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Tell us how many guests are coming so we can check the package fits",
+        path: ["guestCount"],
+      });
+    }
 
     if (input.fulfilmentMethod === "DELIVERY" && !input.dropoffAddress) {
       ctx.addIssue({
@@ -127,6 +145,22 @@ export const bookingCodeParamsSchema = z.object({
 
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
 export type QuoteBookingInput = z.infer<typeof quoteBookingSchema>;
+
+/** P3-03: the code plus the phone number on the booking is the guest capability. */
+export const guestCancelSchema = z.object({
+  phone: phoneSchema,
+  reason: z.string().trim().max(500).optional(),
+});
+
+export const guestRescheduleSchema = z.object({
+  phone: phoneSchema,
+  startDate: z.string().trim().min(1).max(32),
+  endDate: z.string().trim().min(1).max(32),
+  reason: z.string().trim().max(500).optional(),
+});
+
+export type GuestCancelInput = z.infer<typeof guestCancelSchema>;
+export type GuestRescheduleInput = z.infer<typeof guestRescheduleSchema>;
 
 // ---------------------------------------------------------------------------
 // Admin operations (F8)

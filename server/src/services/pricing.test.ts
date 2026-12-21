@@ -36,6 +36,8 @@ const silverCombo: PricedPackage = {
   id: "pkg-silver",
   name: "Silver Combo",
   price: 14500,
+  minQuantity: 1,
+  maxQuantity: null,
   items: [{ equipmentId: castle.id, equipmentName: castle.name, quantity: 1 }],
 };
 

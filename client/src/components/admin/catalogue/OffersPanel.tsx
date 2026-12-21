@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import {
   useAdminEquipment,
-  useAdminOffers,
+  useAdminOffersPage,
   useAdminPackages,
   useDeleteOffer,
   useSaveOffer,
@@ -34,6 +34,7 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   StatusBadge,
   ToggleField,
@@ -41,7 +42,8 @@ import {
 } from "./shared";
 
 export function OffersPanel({ currency }: { currency: string }) {
-  const offers = useAdminOffers();
+  const [page, setPage] = useState(1);
+  const offers = useAdminOffersPage(page);
   const equipment = useAdminEquipment();
   const packages = useAdminPackages();
   const remove = useDeleteOffer();
@@ -49,7 +51,8 @@ export function OffersPanel({ currency }: { currency: string }) {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AdminOffer | null>(null);
 
-  const rows = offers.data ?? [];
+  const rows = offers.data?.items ?? [];
+  const total = offers.data?.total ?? 0;
 
   return (
     <section aria-labelledby="offer-catalogue-heading">
@@ -57,7 +60,7 @@ export function OffersPanel({ currency }: { currency: string }) {
         <PanelHeader
           title="Offers"
           description="Seasonal promotions shown on the public offers page. The owner still confirms any discount when a booking is accepted."
-          count={rows.length}
+          count={total}
           createLabel="Add offer"
           onCreate={() => setCreating(true)}
         />
@@ -91,6 +94,7 @@ export function OffersPanel({ currency }: { currency: string }) {
                 <TableHead>Discount</TableHead>
                 <TableHead>Applies to</TableHead>
                 <TableHead>Validity</TableHead>
+                <TableHead>Used</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
@@ -132,6 +136,15 @@ export function OffersPanel({ currency }: { currency: string }) {
                     </p>
                   </TableCell>
                   <TableCell>
+                    <p className="text-sm font-medium text-slate-800">
+                      {offer.redemptionCount}
+                      {offer.maxRedemptions === null ? "" : ` / ${offer.maxRedemptions}`}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {offer.maxRedemptions === null ? "No cap" : "Redeemed"}
+                    </p>
+                  </TableCell>
+                  <TableCell>
                     <StatusBadge active={offer.isActive} />
                   </TableCell>
                   <TableCell>
@@ -165,6 +178,8 @@ export function OffersPanel({ currency }: { currency: string }) {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <OfferFormDialog
@@ -411,10 +426,27 @@ export function OfferFormDialog({
         </div>
 
         <FormField
+          label="Redemption cap"
+          htmlFor="offer-max-redemptions"
+          error={errors.maxRedemptions}
+          hint="Optional. Leave blank for unlimited redemptions."
+        >
+          <Input
+            id="offer-max-redemptions"
+            inputMode="numeric"
+            value={values.maxRedemptions}
+            onChange={(event) => setField("maxRedemptions", event.target.value)}
+            placeholder="e.g. 50"
+            aria-invalid={Boolean(errors.maxRedemptions)}
+            aria-describedby={errors.maxRedemptions ? "offer-max-redemptions-error" : undefined}
+          />
+        </FormField>
+
+        <FormField
           label="Promotion code"
           htmlFor="offer-code"
           error={errors.code}
-          hint="Optional internal reference. The public page does not promise a redeemable code."
+          hint="Redeemable from the booking form. Customers enter this code to apply the discount."
         >
           <Input
             id="offer-code"

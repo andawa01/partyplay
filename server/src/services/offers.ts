@@ -2,8 +2,11 @@ import type { DiscountType, OfferAppliesTo, Prisma } from "@prisma/client";
 
 import { db } from "../config/db";
 import { badRequest, notFound } from "../lib/api-error";
+import { paginationArgs, paginationMeta, type PaginationQuery } from "../lib/pagination";
 import { money } from "../lib/money";
 import type { CreateOfferInput, UpdateOfferInput } from "../schemas/offers";
+import type { AuditContext } from "./audit";
+import { auditCatalogueChange, offerAuditSnapshot } from "./catalogue-audit";
 
 const offerFields = {
   id: true,
@@ -18,6 +21,7 @@ const offerFields = {
   startsAt: true,
   endsAt: true,
   isActive: true,
+  maxRedemptions: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.OfferSelect;
@@ -34,25 +38,32 @@ function toAdminOffer(row: OfferRow) {
 }
 
 /**
- * Offers are display-only in the MVP (no discount engine), so the public list is just
- * the active ones inside their date window. A null bound means "no limit".
+ * The public list is the active offers inside their date window. Code-based offers are
+ * redeemed on the booking form; no-code offers are automatically applied when the
+ * customer does not supply a promo code, subject to cap and redemption limits. A null
+ * bound means "no limit".
  */
-export async function listOffers() {
+export async function listOffers(pagination: PaginationQuery) {
   const now = new Date();
+  const where = {
+    isActive: true,
+    AND: [
+      { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+      { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
+    ],
+  } satisfies Prisma.OfferWhereInput;
 
-  const offers = await db.offer.findMany({
-    where: {
-      isActive: true,
-      AND: [
-        { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-        { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
-      ],
-    },
-    select: offerFields,
-    orderBy: { createdAt: "desc" },
-  });
+  const [offers, total] = await Promise.all([
+    db.offer.findMany({
+      where,
+      select: offerFields,
+      orderBy: { createdAt: "desc" },
+      ...paginationArgs(pagination),
+    }),
+    db.offer.count({ where }),
+  ]);
 
-  return offers.map(toPublicOffer);
+  return { data: offers.map(toPublicOffer), meta: paginationMeta(total, pagination) };
 }
 
 // ---------------------------------------------------------------------------
@@ -94,13 +105,30 @@ function assertOfferRules(offer: {
   }
 }
 
-export async function listAdminOffers() {
-  const offers = await db.offer.findMany({
-    select: offerFields,
-    orderBy: { createdAt: "desc" },
-  });
+export async function listAdminOffers(pagination: PaginationQuery) {
+  const [offers, total] = await Promise.all([
+    db.offer.findMany({
+      select: offerFields,
+      orderBy: { createdAt: "desc" },
+      ...paginationArgs(pagination),
+    }),
+    db.offer.count(),
+  ]);
 
-  return offers.map(toAdminOffer);
+  const counts = await db.offerRedemption.groupBy({
+    by: ["offerId"],
+    where: { offerId: { in: offers.map((offer) => offer.id) } },
+    _count: { _all: true },
+  });
+  const used = new Map(counts.map((row) => [row.offerId, row._count._all]));
+
+  return {
+    data: offers.map((offer) => ({
+      ...toAdminOffer(offer),
+      redemptionCount: used.get(offer.id) ?? 0,
+    })),
+    meta: paginationMeta(total, pagination),
+  };
 }
 
 export async function getAdminOfferById(id: string) {
@@ -111,7 +139,11 @@ export async function getAdminOfferById(id: string) {
   return toAdminOffer(offer);
 }
 
-export async function createOffer(input: CreateOfferInput) {
+export async function createOffer(
+  input: CreateOfferInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   assertOfferRules({
     ...input,
     appliesToId: input.appliesToId ?? null,
@@ -120,14 +152,32 @@ export async function createOffer(input: CreateOfferInput) {
   });
 
   const created = await db.offer.create({ data: input, select: { id: true } });
-  return getAdminOfferById(created.id);
+  const result = await getAdminOfferById(created.id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.created",
+    entityType: "Offer",
+    entityId: created.id,
+    before: null,
+    after: await offerAuditSnapshot(created.id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
-export async function updateOfferById(id: string, input: UpdateOfferInput) {
+export async function updateOfferById(
+  id: string,
+  input: UpdateOfferInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const existing = await db.offer.findUnique({ where: { id }, select: offerFields });
   if (!existing) {
     throw notFound(`Offer "${id}" was not found`);
   }
+  const before = await offerAuditSnapshot(id);
 
   assertOfferRules({
     discountType: input.discountType ?? existing.discountType,
@@ -139,13 +189,41 @@ export async function updateOfferById(id: string, input: UpdateOfferInput) {
   });
 
   await db.offer.update({ where: { id }, data: input });
-  return getAdminOfferById(id);
+  const result = await getAdminOfferById(id);
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.updated",
+    entityType: "Offer",
+    entityId: id,
+    before,
+    after: await offerAuditSnapshot(id),
+    context: auditContext,
+  });
+
+  return result;
 }
 
-export async function deleteOfferById(id: string): Promise<void> {
+export async function deleteOfferById(
+  id: string,
+  adminId: string,
+  auditContext: AuditContext = {},
+): Promise<void> {
   const existing = await db.offer.findUnique({ where: { id }, select: { id: true } });
   if (!existing) {
     throw notFound(`Offer "${id}" was not found`);
   }
+
+  const before = await offerAuditSnapshot(id);
   await db.offer.delete({ where: { id } });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.offer.deleted",
+    entityType: "Offer",
+    entityId: id,
+    before,
+    after: null,
+    context: auditContext,
+  });
 }

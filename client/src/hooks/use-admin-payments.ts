@@ -8,6 +8,9 @@ import type {
   PaymentEditFormValues,
   PaymentMutationResult,
   PaymentsMeta,
+  MpesaSimulationOutcome,
+  MpesaSimulationResult,
+  MpesaStkPushResponse,
   PaymentRow,
   PaymentWriteInput,
   RefundWriteInput,
@@ -64,11 +67,73 @@ export function useRecordPayment() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ bookingId, input }: { bookingId: string; input: PaymentWriteInput }) =>
+    mutationFn: async ({
+      bookingId,
+      input,
+      idempotencyKey,
+    }: {
+      bookingId: string;
+      input: PaymentWriteInput;
+      idempotencyKey: string;
+    }) =>
       (
         await apiFetch<PaymentMutationResult>(`/api/admin/bookings/${bookingId}/payments`, {
           method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
           body: JSON.stringify(input),
+        })
+      ).data,
+    onSuccess: (result) => {
+      applyPaymentSummary(queryClient, result.booking);
+      return refreshAfterPayment(queryClient, result.booking.id);
+    },
+  });
+}
+
+export function useMpesaStkPush() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      bookingId,
+      amount,
+      phone,
+      idempotencyKey,
+    }: {
+      bookingId: string;
+      amount: number;
+      phone: string;
+      idempotencyKey: string;
+    }) =>
+      (
+        await apiFetch<MpesaStkPushResponse>(
+          `/api/admin/bookings/${bookingId}/payments/mpesa/stkpush`,
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": idempotencyKey },
+            body: JSON.stringify({ amount, phone }),
+          },
+        )
+      ).data,
+    onSuccess: (_result, variables) => refreshAfterPayment(queryClient, variables.bookingId),
+  });
+}
+
+export function useSimulateMpesaCallback() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      checkoutRequestId,
+      outcome,
+    }: {
+      checkoutRequestId: string;
+      outcome: MpesaSimulationOutcome;
+    }) =>
+      (
+        await apiFetch<MpesaSimulationResult>("/api/admin/payments/mpesa/simulate", {
+          method: "POST",
+          body: JSON.stringify({ checkoutRequestId, outcome }),
         })
       ).data,
     onSuccess: (result) => {

@@ -152,6 +152,11 @@ export function BookingEstimate({
           ) : (
             <AvailabilityList rows={availability.rows} requiredUnits={requiredUnits} />
           )}
+          {availability?.meta?.restriction ? (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+              {availability.meta.restriction}
+            </p>
+          ) : null}
           {availability?.meta?.note ? (
             <p className="mt-3 text-[0.7rem] leading-relaxed text-slate-500">
               {availability.meta.note}

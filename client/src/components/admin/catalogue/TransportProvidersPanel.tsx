@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import {
   useDeleteTransportProvider,
   useSaveTransportProvider,
-  useTransportProviders,
+  useTransportProvidersPage,
 } from "../../../hooks/use-admin-catalogue";
 import type {
   FieldErrors,
@@ -32,27 +32,30 @@ import {
   FormActions,
   FormError,
   FormField,
+  PaginationBar,
   PanelHeader,
   StatusBadge,
   ToggleField,
 } from "./shared";
 
 export function TransportProvidersPanel() {
-  const providers = useTransportProviders();
+  const [page, setPage] = useState(1);
+  const providers = useTransportProvidersPage(page);
   const remove = useDeleteTransportProvider();
   const [editing, setEditing] = useState<TransportProvider | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<TransportProvider | null>(null);
 
-  const rows = providers.data ?? [];
+  const rows = providers.data?.items ?? [];
+  const total = providers.data?.total ?? 0;
 
   return (
     <section aria-labelledby="transport-catalogue-heading">
       <div id="transport-catalogue-heading">
         <PanelHeader
           title="Transport providers"
-          description="The drivers and vehicles available for deliveries. Phone numbers are 10 digits and must be unique."
-          count={rows.length}
+          description="The drivers and vehicles available for deliveries. Phone numbers are stored in local 10-digit form and must be unique."
+          count={total}
           createLabel="Add provider"
           onCreate={() => setCreating(true)}
         />
@@ -155,6 +158,8 @@ export function TransportProvidersPanel() {
           </Table>
         </div>
       )}
+
+      <PaginationBar page={page} pageSize={25} total={total} onPageChange={setPage} />
 
       {creating ? (
         <TransportProviderFormDialog key="new-provider" onClose={() => setCreating(false)} />
@@ -274,8 +279,8 @@ function TransportProviderFormDialog({
           <FormField label="Phone" htmlFor="provider-phone" required error={errors.phone}>
             <Input
               id="provider-phone"
-              inputMode="numeric"
-              maxLength={10}
+              inputMode="tel"
+              maxLength={24}
               value={values.phone}
               onChange={(event) => setField("phone", event.target.value)}
               placeholder="0712345678"

@@ -2,9 +2,11 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { db } from "../config/db";
 import { badRequest, notFound } from "../lib/api-error";
+import { earliestBookableDate, leadTimeProblem } from "../lib/booking-rules";
 import { formatCalendarDate, isPastDate, parseCalendarDate, todayInNairobi } from "../lib/dates";
 import { money } from "../lib/money";
 import { blackoutByEquipment, getBlackoutsForRange } from "./blackouts";
+import { closureMessage, findClosureOverlap, getClosuresForRange } from "./closures";
 import { expireOverdueBookings } from "./hold-expiry";
 
 // ---------------------------------------------------------------------------
@@ -52,6 +54,8 @@ export type AvailabilityRow = {
   blocked: number;
   available: number;
   maintenance: boolean;
+  /** Zeroed because the business is closed on one of the requested days. */
+  closed?: boolean;
 };
 
 /** Normalise to a UTC calendar date so @db.Date columns compare cleanly. */
@@ -230,7 +234,20 @@ export async function getPublicAvailability(input: { equipmentIds: string[] } & 
   // Bounded lazy expiry: only bookings holding one of the items being asked about.
   await expireOverdueBookings({ equipmentIds: input.equipmentIds });
 
+  const settings = await db.siteSetting.findFirst({
+    select: { minNoticeHours: true, sameDayCutoffHour: true },
+  });
+  const leadTime = leadTimeProblem(range.startDate, settings);
+  const closure = await findClosureOverlap(range.startDate, range.endDate);
+  const restriction = leadTime ?? (closure ? closureMessage(closure) : null);
+
   const rows = await getAvailability({ equipmentIds: input.equipmentIds, ...range });
+  if (restriction) {
+    for (const row of rows) {
+      row.available = 0;
+      row.closed = Boolean(closure);
+    }
+  }
 
   // Answer in the order the caller asked, not whatever order the database returned.
   const requestedOrder = new Map(input.equipmentIds.map((id, index) => [id, index]));
@@ -244,6 +261,7 @@ export async function getPublicAvailability(input: { equipmentIds: string[] } & 
       startDate: formatCalendarDate(range.startDate),
       endDate: formatCalendarDate(range.endDate),
       note: "Informational only: availability is re-checked when the booking is created.",
+      ...(restriction ? { restriction } : {}),
     },
   };
 }
@@ -335,9 +353,23 @@ export async function getPackageAvailability(
     };
   });
 
-  const minAvailable = Math.min(
-    ...items.map((item) => Math.floor(item.available / item.quantityPerPackage)),
-  );
+  const settings = await db.siteSetting.findFirst({
+    select: { minNoticeHours: true, sameDayCutoffHour: true },
+  });
+  const leadTime = leadTimeProblem(range.startDate, settings);
+  const closure = await findClosureOverlap(range.startDate, range.endDate);
+  const restriction = leadTime ?? (closure ? closureMessage(closure) : null);
+
+  if (restriction) {
+    for (const item of items) {
+      item.available = 0;
+      item.shortfall = item.required;
+    }
+  }
+
+  const minAvailable = restriction
+    ? 0
+    : Math.min(...items.map((item) => Math.floor(item.available / item.quantityPerPackage)));
 
   return {
     data: {
@@ -347,6 +379,7 @@ export async function getPackageAvailability(
       minAvailable,
       bookable: minAvailable >= input.quantity,
       items,
+      ...(restriction ? { restriction } : {}),
     },
   };
 }
@@ -385,6 +418,11 @@ export async function getEquipmentCalendar(equipmentId: string, month: string) {
     startDate: firstDay,
     endDate: lastDay,
   });
+  const settings = await db.siteSetting.findFirst({
+    select: { minNoticeHours: true, sameDayCutoffHour: true },
+  });
+  const earliest = earliestBookableDate(settings ?? { minNoticeHours: 0, sameDayCutoffHour: null });
+  const closures = await getClosuresForRange(firstDay, lastDay);
   const days: CalendarDay[] = [];
 
   for (let day = 1; day <= daysInMonth; day += 1) {
@@ -398,11 +436,19 @@ export async function getEquipmentCalendar(equipmentId: string, month: string) {
       (blackout) => blackout.startDate <= date && blackout.endDate >= date,
     );
     const blocked = maintenance ? total : 0;
+    const closed = closures.some(
+      (entry) =>
+        entry.startDate.getTime() <= date.getTime() && entry.endDate.getTime() >= date.getTime(),
+    );
+    const restricted = date.getTime() < earliest.getTime();
 
     days.push({
       date: formatCalendarDate(date),
-      available: Math.max(0, total - (reserved.get(equipmentId) ?? 0) - blocked),
+      available:
+        closed || restricted ? 0 : Math.max(0, total - (reserved.get(equipmentId) ?? 0) - blocked),
       maintenance,
+      ...(closed ? { closed: true } : {}),
+      ...(restricted ? { restricted: true } : {}),
     });
   }
 

@@ -6,6 +6,7 @@ import { uploadCatalogueImage, type ImageUploadKind } from "../lib/image-upload"
 import type {
   AdminBlackout,
   AdminCategory,
+  AdminClosure,
   AdminEquipment,
   AdminOffer,
   AdminPackage,
@@ -20,6 +21,24 @@ import type {
 import { queryKeys } from "../lib/query-keys";
 
 const adminEquipmentFilters = { page: 1, pageSize: 100 };
+const adminListPageSize = 25;
+
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+async function fetchPage<T>(path: string, page: number, pageSize: number): Promise<Paginated<T>> {
+  const result = await apiFetch<T[]>(`${path}?page=${page}&pageSize=${pageSize}`);
+  return {
+    items: result.data,
+    total: result.meta?.total ?? result.data.length,
+    page,
+    pageSize,
+  };
+}
 
 function refreshCatalogue(queryClient: QueryClient): Promise<unknown> {
   return Promise.all([
@@ -50,6 +69,13 @@ export function useAdminCategories() {
   });
 }
 
+export function useAdminCategoriesPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.categoriesPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminCategory>("/api/categories", page, adminListPageSize),
+  });
+}
+
 export function useAdminEquipment() {
   return useQuery({
     queryKey: queryKeys.admin.equipment(adminEquipmentFilters),
@@ -62,6 +88,37 @@ export function useAdminEquipment() {
         total: result.meta?.total ?? result.data.length,
       };
     },
+  });
+}
+
+export function useAdminClosures() {
+  return useQuery({
+    queryKey: queryKeys.admin.closures(),
+    queryFn: async () => (await apiFetch<AdminClosure[]>("/api/admin/closures")).data,
+  });
+}
+
+export function useSaveClosure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { startDate: string; endDate: string; reason: string }) =>
+      (
+        await apiFetch<AdminClosure>("/api/admin/closures", {
+          method: "POST",
+          body: JSON.stringify(input),
+        })
+      ).data,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.admin.closures() }),
+  });
+}
+
+export function useDeleteClosure() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiFetch<undefined>(`/api/admin/closures/${id}`, { method: "DELETE" });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.admin.closures() }),
   });
 }
 
@@ -79,10 +136,24 @@ export function useAdminPackages() {
   });
 }
 
+export function useAdminPackagesPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.packagesPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminPackage>("/api/admin/packages", page, adminListPageSize),
+  });
+}
+
 export function useAdminOffers() {
   return useQuery({
     queryKey: queryKeys.admin.offers(),
     queryFn: async () => (await apiFetch<AdminOffer[]>("/api/admin/offers")).data,
+  });
+}
+
+export function useAdminOffersPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.offersPage(page, adminListPageSize),
+    queryFn: () => fetchPage<AdminOffer>("/api/admin/offers", page, adminListPageSize),
   });
 }
 
@@ -91,6 +162,14 @@ export function useTransportProviders() {
     queryKey: queryKeys.admin.transportProviders(),
     queryFn: async () =>
       (await apiFetch<TransportProvider[]>("/api/admin/transport-providers")).data,
+  });
+}
+
+export function useTransportProvidersPage(page: number) {
+  return useQuery({
+    queryKey: queryKeys.admin.transportProvidersPage(page, adminListPageSize),
+    queryFn: () =>
+      fetchPage<TransportProvider>("/api/admin/transport-providers", page, adminListPageSize),
   });
 }
 

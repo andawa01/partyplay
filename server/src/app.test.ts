@@ -21,7 +21,16 @@ vi.mock("./lib/email", () => ({
 import { createApp } from "./app";
 import { db, ensureClient } from "./config/db";
 import { formatCalendarDate, todayInNairobi } from "./lib/dates";
-import { issuePasswordResetToken, PASSWORD_RESET_RETENTION_MS } from "./services/auth";
+import { createBookingRequest } from "./services/bookings";
+import { createClosure, deleteClosure } from "./services/closures";
+import type { CreateBookingInput } from "./schemas/bookings";
+import {
+  changePassword,
+  issuePasswordResetToken,
+  LOGIN_FAILURE_LIMIT,
+  login as loginService,
+  PASSWORD_RESET_RETENTION_MS,
+} from "./services/auth";
 
 /**
  * HTTP smoke tests: the real app, middleware and routes against the configured database.
@@ -68,10 +77,12 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
   let server: Server;
   let base: string;
   let cookie: string;
+  let csrfToken = "";
   let adminId: string;
   let categoryId: string;
   let equipmentId: string;
   let lastUnitEquipmentId: string | null = null;
+  let mixedSetEquipmentIds: string[] = [];
   const staffAccountIds: string[] = [];
   let baseline: {
     pending: number;
@@ -86,11 +97,14 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     path: string,
     options: { body?: unknown; cookie?: string } = {},
   ): Promise<{ status: number; body: Json }> {
+    const unsafe = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
+    const cookieHeader = options.cookie ? `${options.cookie}; pp_csrf=${csrfToken}` : undefined;
     const response = await fetch(base + path, {
       method,
       headers: {
         ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(options.cookie ? { Cookie: options.cookie } : {}),
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        ...(unsafe && options.cookie && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
@@ -161,8 +175,11 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     const setCookie =
       (login.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
     const sessionCookie = setCookie.find((value) => value.startsWith("pt_sess="));
+    const csrfCookie = setCookie.find((value) => value.startsWith("pp_csrf="));
     expect(sessionCookie).toBeDefined();
+    expect(csrfCookie).toBeDefined();
     cookie = sessionCookie!.split(";")[0];
+    csrfToken = csrfCookie!.split(";")[0].slice("pp_csrf=".length);
 
     const dashboard = await api("GET", "/api/admin/dashboard", { cookie });
     expect(dashboard.status).toBe(200);
@@ -201,24 +218,105 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     if (lastUnitEquipmentId) {
       await db.equipment.deleteMany({ where: { id: lastUnitEquipmentId } });
     }
+    if (mixedSetEquipmentIds.length > 0) {
+      await db.equipment.deleteMany({ where: { id: { in: mixedSetEquipmentIds } } });
+    }
     await db.category.deleteMany({ where: { id: categoryId } });
     await db.bookingStatusHistory.deleteMany({ where: { adminId } });
+    await db.auditLog.deleteMany({ where: { actorId: { in: [adminId, ...staffAccountIds] } } });
     await db.admin.deleteMany({ where: { id: { in: [adminId, ...staffAccountIds] } } });
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await db.$disconnect();
   }, 30_000);
 
-  it("reports health", async () => {
-    const { status, body } = await api("GET", "/api/health");
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ status: "ok", service: "partyplay-api" });
+  it("reports health and sets security headers", async () => {
+    const response = await fetch(base + "/api/health");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "ok", service: "partyplay-api" });
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
   });
 
   it("refuses admin routes without a session", async () => {
     const { status, body } = await api("GET", "/api/admin/dashboard");
     expect(status).toBe(401);
     expect(body).toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("locks an account after repeated failed logins and clears it on success", async () => {
+    const lockEmail = `smoke-lock-${suffix}@example.test`;
+    const lockPassword = "Lockout-Password1";
+    const lockAdmin = await db.admin.create({
+      data: {
+        email: lockEmail,
+        name: "Lockout Test",
+        role: "STAFF",
+        password: await bcrypt.hash(lockPassword, 4),
+      },
+    });
+
+    for (let attempt = 0; attempt < LOGIN_FAILURE_LIMIT; attempt += 1) {
+      await expect(
+        loginService({ email: lockEmail, password: "Wrong-Password1" }),
+      ).rejects.toMatchObject({ status: 401 });
+    }
+
+    // The correct password is refused while the lock is active.
+    await expect(loginService({ email: lockEmail, password: lockPassword })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(
+      await db.auditLog.count({ where: { actorId: lockAdmin.id, action: "auth.login.locked" } }),
+    ).toBeGreaterThan(0);
+
+    // Once the window is over, the counter clears and the account can sign in.
+    await db.admin.update({
+      where: { id: lockAdmin.id },
+      data: { lockedUntil: new Date(Date.now() - 1_000) },
+    });
+    await expect(loginService({ email: lockEmail, password: lockPassword })).resolves.toMatchObject(
+      { admin: { id: lockAdmin.id } },
+    );
+
+    await db.auditLog.deleteMany({ where: { actorId: lockAdmin.id } });
+    await db.admin.delete({ where: { id: lockAdmin.id } });
+  }, 30_000);
+
+  it("bumps the session version and audits a password change", async () => {
+    const changeEmail = `smoke-change-${suffix}@example.test`;
+    const currentPassword = "Current-Password1";
+    const changed = await db.admin.create({
+      data: {
+        email: changeEmail,
+        name: "Password Change Test",
+        role: "STAFF",
+        password: await bcrypt.hash(currentPassword, 4),
+      },
+    });
+
+    const result = await changePassword(changed.id, {
+      currentPassword,
+      newPassword: "Changed-Password2",
+    });
+    expect(result.sessionVersion).toBe(changed.sessionVersion + 1);
+    expect(
+      await db.auditLog.count({ where: { actorId: changed.id, action: "auth.password.changed" } }),
+    ).toBe(1);
+
+    await db.auditLog.deleteMany({ where: { actorId: changed.id } });
+    await db.admin.delete({ where: { id: changed.id } });
+  }, 30_000);
+
+  it("rejects a cookie-authenticated mutation without a CSRF token", async () => {
+    const response = await fetch(base + "/api/admin/bookings/not-a-booking/payments", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: 100 }),
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "CSRF_INVALID" });
   });
 
   it("rejects an empty booking request", async () => {
@@ -248,9 +346,9 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       endDate: futureDates.endDate,
       rentalDays: 2,
       subtotal: "4000.00",
-      discountAmount: "0.00",
+      discountAmount: "600.00",
       transportCharge: "0.00",
-      totalAmount: "4000.00",
+      totalAmount: "3400.00",
     });
     expect((quoted.body.data as { items: unknown[] }).items).toHaveLength(1);
 
@@ -1030,4 +1128,208 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     expect(activeHolds).toHaveLength(1);
     expect(activeHolds[0]?.quantity).toBe(1);
   }, 30_000);
+
+  it("serialises requests that overlap on only some of their equipment", async () => {
+    const shared = await db.equipment.create({
+      data: {
+        slug: `smoke-mixed-shared-${suffix}`,
+        name: `Smoke Mixed Shared ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1500.00",
+        inventory: { create: { total: 1 } },
+      },
+    });
+    const extra = await db.equipment.create({
+      data: {
+        slug: `smoke-mixed-extra-${suffix}`,
+        name: `Smoke Mixed Extra ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 1 } },
+      },
+    });
+    mixedSetEquipmentIds = [shared.id, extra.id];
+
+    // Call the service directly: the HTTP limiter would reject the extra requests, and
+    // this test is about the advisory locks, not the public throttle.
+    const request = (equipment: Array<{ equipmentId: string; quantity: number }>) =>
+      createBookingRequest({
+        customer: { name: "Smoke Mixed", phone },
+        startDate: futureDates.startDate,
+        endDate: futureDates.endDate,
+        packages: [],
+        equipment,
+        fulfilmentMethod: "COLLECTION",
+        pickupAddress: "PartyPlay store, Nairobi",
+      } as CreateBookingInput);
+
+    const results = await Promise.allSettled([
+      request([{ equipmentId: shared.id, quantity: 1 }]),
+      request([
+        { equipmentId: shared.id, quantity: 1 },
+        { equipmentId: extra.id, quantity: 1 },
+      ]),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+  }, 30_000);
+
+  it("refuses a booking that overlaps a business closure and allows it again after reopening", async () => {
+    const closureEquipment = await db.equipment.create({
+      data: {
+        slug: `smoke-closure-${suffix}`,
+        name: `Smoke Closure ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 3 } },
+      },
+    });
+    mixedSetEquipmentIds.push(closureEquipment.id);
+
+    const closure = await createClosure(
+      {
+        startDate: futureDates.startDate,
+        endDate: futureDates.endDate,
+        reason: "Smoke closure",
+      },
+      adminId,
+    );
+
+    const input = {
+      customer: { name: "Smoke Closure", phone },
+      startDate: futureDates.startDate,
+      endDate: futureDates.endDate,
+      packages: [],
+      equipment: [{ equipmentId: closureEquipment.id, quantity: 1 }],
+      fulfilmentMethod: "COLLECTION",
+      pickupAddress: "PartyPlay store, Nairobi",
+    } as CreateBookingInput;
+
+    await expect(createBookingRequest(input)).rejects.toMatchObject({ status: 400 });
+
+    await deleteClosure(closure.id, adminId);
+
+    const reopened = await createBookingRequest(input);
+    expect(reopened.statusCode).toBe(201);
+  }, 30_000);
+
+  it("lets a guest reschedule once and then cancel before the cutoff", async () => {
+    const changeEquipment = await db.equipment.create({
+      data: {
+        slug: `smoke-guest-change-${suffix}`,
+        name: `Smoke Guest Change ${suffix}`,
+        categoryId,
+        pricingMode: "FLAT",
+        flatPrice: "1000.00",
+        inventory: { create: { total: 3 } },
+      },
+    });
+    mixedSetEquipmentIds.push(changeEquipment.id);
+
+    const created = await createBookingRequest({
+      customer: { name: "Smoke Change", phone },
+      startDate: futureDates.startDate,
+      endDate: futureDates.endDate,
+      packages: [],
+      equipment: [{ equipmentId: changeEquipment.id, quantity: 1 }],
+      fulfilmentMethod: "COLLECTION",
+      pickupAddress: "PartyPlay store, Nairobi",
+    } as CreateBookingInput);
+    const code = (created.body.data as { code: string }).code;
+
+    const newStart = formatCalendarDate(new Date(today.getTime() + 8 * 86_400_000));
+    const newEnd = formatCalendarDate(new Date(today.getTime() + 9 * 86_400_000));
+
+    const moved = await api("POST", `/api/bookings/${code}/reschedule`, {
+      body: { phone, startDate: newStart, endDate: newEnd, reason: "Venue changed" },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body.data).toMatchObject({
+      startDate: newStart,
+      endDate: newEnd,
+      rescheduleCount: 1,
+      canReschedule: false,
+    });
+
+    const again = await api("POST", `/api/bookings/${code}/reschedule`, {
+      body: { phone, startDate: newStart, endDate: newEnd },
+    });
+    expect(again.status).toBe(400);
+
+    const cancelled = await api("POST", `/api/bookings/${code}/cancel`, {
+      body: { phone, reason: "Plans changed" },
+    });
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data).toMatchObject({ status: "CANCELLED" });
+
+    const twice = await api("POST", `/api/bookings/${code}/cancel`, { body: { phone } });
+    expect(twice.status).toBe(409);
+  }, 30_000);
+
+  it("returns the same pagination contract on the remaining lists", async () => {
+    // Use a dedicated account: earlier cases change the shared admin's password.
+    const pagerEmail = `smoke-pager-${suffix}@example.test`;
+    const pager = await db.admin.create({
+      data: {
+        email: pagerEmail,
+        name: "Pagination Test",
+        role: "ADMIN",
+        password: await bcrypt.hash("Pager-Password1", 4),
+      },
+    });
+
+    try {
+      const login = await fetch(base + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: pagerEmail, password: "Pager-Password1" }),
+      });
+      const setCookies =
+        (login.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+      const freshCookie = setCookies.find((entry) => entry.startsWith("pt_sess="))?.split(";")[0];
+      expect(login.status).toBe(200);
+      expect(freshCookie).toBeTruthy();
+
+      const listings: Array<{ path: string; cookie?: string }> = [
+        { path: "/api/equipment?page=1&pageSize=1" },
+        { path: "/api/categories?page=1&pageSize=1" },
+        { path: "/api/packages?page=1&pageSize=1" },
+        { path: "/api/offers?page=1&pageSize=1" },
+        { path: "/api/admin/bookings?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/equipment?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/offers?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/packages?page=1&pageSize=1", cookie: freshCookie },
+        { path: "/api/admin/transport-providers?page=1&pageSize=1", cookie: freshCookie },
+      ];
+
+      for (const listing of listings) {
+        const response = await api("GET", listing.path, { cookie: listing.cookie });
+        expect(response.status, listing.path).toBe(200);
+        expect(Array.isArray(response.body.data), listing.path).toBe(true);
+        expect((response.body.data as unknown[]).length, listing.path).toBeLessThanOrEqual(1);
+        expect(response.body.meta, listing.path).toMatchObject({
+          page: 1,
+          pageSize: 1,
+        });
+        expect(typeof (response.body.meta as { total: unknown }).total, listing.path).toBe(
+          "number",
+        );
+        expect(typeof (response.body.meta as { totalPages: unknown }).totalPages).toBe("number");
+      }
+
+      const pastTheEnd = await api("GET", "/api/categories?page=999&pageSize=1");
+      expect(pastTheEnd.status).toBe(200);
+      expect(pastTheEnd.body.data).toEqual([]);
+      expect(pastTheEnd.body.meta).toMatchObject({ page: 999, pageSize: 1 });
+
+      const tooLarge = await api("GET", "/api/offers?pageSize=101");
+      expect(tooLarge.status).toBe(400);
+    } finally {
+      await db.admin.delete({ where: { id: pager.id } });
+    }
+  });
 });

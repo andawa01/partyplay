@@ -23,8 +23,10 @@ import {
   serverFieldErrors,
   type BookingDetails,
   type BookingQuoteRequest,
+  type CreateBookingRequest,
 } from "../../lib/bookings";
 import { currentMonth, todayCalendarDate } from "../../lib/dates";
+import { newIdempotencyKey } from "../../lib/idempotency";
 import { toast } from "../../lib/toast";
 
 const EMPTY_DETAILS: BookingDetails = {
@@ -57,10 +59,14 @@ export default function BookingPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [details, setDetails] = useState<BookingDetails>(EMPTY_DETAILS);
+  const [guestCount, setGuestCount] = useState("");
+  const [offerCode, setOfferCode] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof BookingDetails, string>>>({});
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [seedNote, setSeedNote] = useState("");
   const seededKey = useRef("");
+  // Retries of the same form contents reuse the key; changing anything starts a new one.
+  const pendingSubmission = useRef<{ key: string; signature: string } | null>(null);
 
   const packages = packagesQuery.data ?? [];
   const equipment = useMemo(() => catalogueQuery.data?.items ?? [], [catalogueQuery.data]);
@@ -195,11 +201,15 @@ export default function BookingPage() {
       equipment: Object.entries(equipmentQuantities)
         .filter(([, quantity]) => quantity > 0)
         .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
+      ...(guestCount.trim() === "" ? {} : { guestCount: Number(guestCount) }),
+      ...(offerCode.trim() === "" ? {} : { offerCode: offerCode.trim() }),
     };
   }, [
     endDate,
     equipmentQuantities,
+    guestCount,
     hasItems,
+    offerCode,
     packageQuantity,
     selectedPackageId,
     startDate,
@@ -285,6 +295,27 @@ export default function BookingPage() {
       return;
     }
 
+    const guests = guestCount.trim() === "" ? undefined : Number(guestCount);
+    if (selectedPackage) {
+      if (guests === undefined || !Number.isInteger(guests) || guests < 1) {
+        setSubmitError(
+          new BookingValidationError("Tell us how many guests are coming for the package."),
+        );
+        return;
+      }
+      const max = selectedPackage.maxQuantity;
+      if (guests < selectedPackage.minQuantity || (max !== null && guests > max)) {
+        const range =
+          max === null
+            ? `at least ${selectedPackage.minQuantity}`
+            : `${selectedPackage.minQuantity}–${max}`;
+        setSubmitError(
+          new BookingValidationError(`"${selectedPackage.name}" is for ${range} guests.`),
+        );
+        return;
+      }
+    }
+
     const parsed = bookingDetailsSchema.safeParse(details);
     if (!parsed.success) {
       const nextErrors: Partial<Record<keyof BookingDetails, string>> = {};
@@ -299,28 +330,39 @@ export default function BookingPage() {
     }
 
     const email = parsed.data.email.trim();
-    createBooking.mutate(
-      {
-        startDate,
-        endDate,
-        packages:
-          selectedPackageId !== ""
-            ? [{ packageId: selectedPackageId, quantity: packageQuantity }]
-            : [],
-        equipment: Object.entries(equipmentQuantities)
-          .filter(([, quantity]) => quantity > 0)
-          .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
-        customer: {
-          name: parsed.data.name,
-          phone: parsed.data.phone,
-          ...(email === "" ? {} : { email }),
-        },
-        fulfilmentMethod: parsed.data.fulfilmentMethod,
-        ...(parsed.data.fulfilmentMethod === "DELIVERY"
-          ? { dropoffAddress: parsed.data.dropoffAddress }
-          : { pickupAddress: parsed.data.pickupAddress }),
-        ...(parsed.data.notes === "" ? {} : { notes: parsed.data.notes }),
+    const request: CreateBookingRequest = {
+      startDate,
+      endDate,
+      packages:
+        selectedPackageId !== ""
+          ? [{ packageId: selectedPackageId, quantity: packageQuantity }]
+          : [],
+      equipment: Object.entries(equipmentQuantities)
+        .filter(([, quantity]) => quantity > 0)
+        .map(([equipmentId, quantity]) => ({ equipmentId, quantity })),
+      ...(guests === undefined ? {} : { guestCount: guests }),
+      ...(offerCode.trim() === "" ? {} : { offerCode: offerCode.trim() }),
+      customer: {
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        ...(email === "" ? {} : { email }),
       },
+      fulfilmentMethod: parsed.data.fulfilmentMethod,
+      ...(parsed.data.fulfilmentMethod === "DELIVERY"
+        ? { dropoffAddress: parsed.data.dropoffAddress }
+        : { pickupAddress: parsed.data.pickupAddress }),
+      ...(parsed.data.notes === "" ? {} : { notes: parsed.data.notes }),
+    };
+
+    const signature = JSON.stringify(request);
+    const idempotencyKey =
+      pendingSubmission.current?.signature === signature
+        ? pendingSubmission.current.key
+        : newIdempotencyKey();
+    pendingSubmission.current = { key: idempotencyKey, signature };
+
+    createBooking.mutate(
+      { request, idempotencyKey },
       {
         onSuccess: () => {
           toast.success("Booking request sent");
@@ -340,6 +382,7 @@ export default function BookingPage() {
   }
 
   function resetAfterSuccess() {
+    pendingSubmission.current = null;
     createBooking.reset();
     setSubmitError(null);
     setFieldErrors({});
@@ -349,6 +392,8 @@ export default function BookingPage() {
     setEquipmentQuantities({});
     setStartDate("");
     setEndDate("");
+    setGuestCount("");
+    setOfferCode("");
     setMonth(currentMonth());
     setDetails(EMPTY_DETAILS);
   }
@@ -462,6 +507,10 @@ export default function BookingPage() {
                 onEquipmentQuantityChange={setEquipmentQuantity}
                 includedUnits={includedUnits}
                 currency={currency}
+                guestCount={guestCount}
+                onGuestCountChange={setGuestCount}
+                offerCode={offerCode}
+                onOfferCodeChange={setOfferCode}
               />
 
               <section

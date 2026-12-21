@@ -29,8 +29,22 @@ function activeProvider(): EmailProvider | null {
   return null;
 }
 
+const UNSAFE_MAIL_FROM_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "live.com",
+  "hotmail.com",
+]);
+
 export function isEmailConfigured(): boolean {
-  return Boolean(activeProvider() && process.env.MAIL_FROM?.trim());
+  const provider = activeProvider();
+  const from = process.env.MAIL_FROM?.trim();
+  if (!provider || !from) return false;
+  const domain = from.split("@")[1];
+  if (!domain) return false;
+  if (UNSAFE_MAIL_FROM_DOMAINS.has(domain)) return false;
+  return true;
 }
 
 /** MAIL_FROM is either `name@example.com` or `Name <name@example.com>`. */

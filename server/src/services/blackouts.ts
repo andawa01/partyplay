@@ -4,6 +4,8 @@ import { db } from "../config/db";
 import { badRequest, conflict, notFound } from "../lib/api-error";
 import { formatCalendarDate, parseCalendarDate } from "../lib/dates";
 import type { CreateBlackoutInput } from "../schemas/blackouts";
+import type { AuditContext } from "./audit";
+import { auditCatalogueChange, blackoutAuditSnapshot } from "./catalogue-audit";
 
 /**
  * Date-specific downtime. A blackout removes every unit of one equipment item from the
@@ -98,7 +100,11 @@ export async function listBlackouts() {
   return rows.map(toAdminBlackout);
 }
 
-export async function createBlackout(input: CreateBlackoutInput) {
+export async function createBlackout(
+  input: CreateBlackoutInput,
+  adminId: string,
+  auditContext: AuditContext = {},
+) {
   const startDate = parseCalendarDate(input.startDate);
   const endDate = parseCalendarDate(input.endDate);
 
@@ -141,12 +147,41 @@ export async function createBlackout(input: CreateBlackoutInput) {
     select: adminBlackoutFields,
   });
 
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.blackout.created",
+    entityType: "EquipmentBlackout",
+    entityId: created.id,
+    before: null,
+    after: blackoutAuditSnapshot(created),
+    context: auditContext,
+  });
+
   return toAdminBlackout(created);
 }
 
-export async function deleteBlackout(id: string): Promise<void> {
-  const deleted = await db.equipmentBlackout.deleteMany({ where: { id } });
-  if (deleted.count === 0) {
+export async function deleteBlackout(
+  id: string,
+  adminId: string,
+  auditContext: AuditContext = {},
+): Promise<void> {
+  const existing = await db.equipmentBlackout.findUnique({
+    where: { id },
+    select: adminBlackoutFields,
+  });
+  if (!existing) {
     throw notFound(`Blackout "${id}" was not found`);
   }
+
+  await db.equipmentBlackout.deleteMany({ where: { id } });
+
+  await auditCatalogueChange({
+    actorId: adminId,
+    action: "catalogue.blackout.deleted",
+    entityType: "EquipmentBlackout",
+    entityId: id,
+    before: blackoutAuditSnapshot(existing),
+    after: null,
+    context: auditContext,
+  });
 }

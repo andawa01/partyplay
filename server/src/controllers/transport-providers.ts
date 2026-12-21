@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 
+import { paginationQuerySchema } from "../lib/pagination";
 import { idParamsSchema } from "../schemas/common";
 import {
   createTransportProviderSchema,
@@ -7,8 +8,9 @@ import {
 } from "../schemas/transport-providers";
 import * as providers from "../services/transport-providers";
 
-export async function listTransportProviders(_req: Request, res: Response): Promise<void> {
-  res.json({ data: await providers.listTransportProviders() });
+export async function listTransportProviders(req: Request, res: Response): Promise<void> {
+  const query = paginationQuerySchema.parse(req.query);
+  res.json(await providers.listTransportProviders(query));
 }
 
 export async function createTransportProvider(req: Request, res: Response): Promise<void> {

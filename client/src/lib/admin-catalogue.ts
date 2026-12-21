@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { EquipmentCategory, PricingMode } from "./catalogue";
 import { isValidCalendarDate } from "./dates";
+import { KENYAN_PHONE_ERROR, normalizeKenyanPhone } from "./phone";
 
 export interface AdminEquipment {
   id: string;
@@ -75,8 +76,18 @@ export interface AdminOffer {
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
+  maxRedemptions: number | null;
+  redemptionCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminClosure {
+  id: string;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  createdAt: string;
 }
 
 export interface AdminBlackout {
@@ -486,6 +497,7 @@ export interface OfferFormValues {
   startsAt: string;
   endsAt: string;
   isActive: boolean;
+  maxRedemptions: string;
 }
 
 export const offerFormSchema = z
@@ -507,6 +519,12 @@ export const offerFormSchema = z
     startsAt: optionalDateTime("Start"),
     endsAt: optionalDateTime("End"),
     isActive: z.boolean(),
+    maxRedemptions: z
+      .string()
+      .trim()
+      .refine((value) => value === "" || /^[1-9]\d*$/.test(value), {
+        message: "Use a whole number of at least 1, or leave blank for unlimited",
+      }),
   })
   .refine((values) => values.discountType !== "PERCENTAGE" || Number(values.discountValue) <= 100, {
     message: "A percentage cannot exceed 100",
@@ -543,6 +561,7 @@ export interface OfferWriteInput {
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
+  maxRedemptions: number | null;
 }
 
 export function emptyOfferForm(): OfferFormValues {
@@ -558,6 +577,7 @@ export function emptyOfferForm(): OfferFormValues {
     startsAt: "",
     endsAt: "",
     isActive: true,
+    maxRedemptions: "",
   };
 }
 
@@ -574,6 +594,7 @@ export function offerToForm(offer: AdminOffer): OfferFormValues {
     startsAt: toDateTimeLocal(offer.startsAt),
     endsAt: toDateTimeLocal(offer.endsAt),
     isActive: offer.isActive,
+    maxRedemptions: offer.maxRedemptions === null ? "" : String(offer.maxRedemptions),
   };
 }
 
@@ -590,6 +611,7 @@ export function offerPayload(values: OfferFormValues): OfferWriteInput {
     startsAt: toIsoOrNull(values.startsAt),
     endsAt: toIsoOrNull(values.endsAt),
     isActive: values.isActive,
+    maxRedemptions: values.maxRedemptions === "" ? null : Number(values.maxRedemptions),
   };
 }
 
@@ -668,7 +690,15 @@ export const transportProviderFormSchema = z.object({
   phone: z
     .string()
     .trim()
-    .regex(/^\d{10}$/, "Enter exactly 10 digits, e.g. 0712345678"),
+    .max(24, KENYAN_PHONE_ERROR)
+    .transform((value, ctx) => {
+      const normalized = normalizeKenyanPhone(value);
+      if (!normalized) {
+        ctx.addIssue({ code: "custom", message: KENYAN_PHONE_ERROR });
+        return z.NEVER;
+      }
+      return normalized;
+    }),
   serviceArea: z.string().trim().max(200, "Keep the service area to 200 characters"),
   notes: z.string().trim().max(1000, "Keep the notes to 1000 characters"),
   isActive: z.boolean(),

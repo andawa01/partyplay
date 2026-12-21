@@ -74,6 +74,17 @@ export function todayInNairobi(now: Date = new Date()): Date {
   return parseCalendarDate(`${part("year")}-${part("month")}-${part("day")}`);
 }
 
+/** The hour (0–23) a customer in Nairobi would read on the clock right now. */
+export function nairobiHour(now: Date = new Date()): number {
+  const hour = new Intl.DateTimeFormat("en-US", {
+    timeZone: NAIROBI_TIME_ZONE,
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+
+  return Number(hour);
+}
+
 /** True when the given calendar date is before today in Nairobi. */
 export function isPastDate(date: Date, today: Date = todayInNairobi()): boolean {
   return startOfUtcDay(date).getTime() < startOfUtcDay(today).getTime();

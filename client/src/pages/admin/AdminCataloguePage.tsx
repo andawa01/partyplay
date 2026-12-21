@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   BadgePercent,
   Boxes,
+  CalendarOff,
   Folder,
   Package,
   Sparkles,
@@ -11,6 +12,7 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 
 import { CategoriesPanel } from "../../components/admin/catalogue/CategoriesPanel";
+import { ClosuresPanel } from "../../components/admin/catalogue/ClosuresPanel";
 import { EquipmentPanel } from "../../components/admin/catalogue/EquipmentPanel";
 import { MaintenancePanel } from "../../components/admin/catalogue/MaintenancePanel";
 import { OffersPanel } from "../../components/admin/catalogue/OffersPanel";
@@ -21,6 +23,7 @@ import { Button } from "../../components/ui/button";
 import {
   useAdminBlackouts,
   useAdminCategories,
+  useAdminClosures,
   useAdminEquipment,
   useAdminOffers,
   useAdminPackages,
@@ -47,6 +50,12 @@ const tabs = [
     label: "Maintenance",
     icon: Wrench,
     description: "Date-specific downtime",
+  },
+  {
+    id: "closures",
+    label: "Closed days",
+    icon: CalendarOff,
+    description: "Holidays and rest days",
   },
   {
     id: "offers",
@@ -81,6 +90,7 @@ export default function AdminCataloguePage() {
   const currency = site.data?.currency ?? "KES";
   const equipment = useAdminEquipment();
   const blackouts = useAdminBlackouts();
+  const closures = useAdminClosures();
   const packages = useAdminPackages();
   const offers = useAdminOffers();
   const categories = useAdminCategories();
@@ -89,6 +99,7 @@ export default function AdminCataloguePage() {
   const counts: Record<TabId, number | null> = {
     equipment: equipment.data?.total ?? (equipment.isPending ? null : 0),
     maintenance: blackouts.data?.length ?? (blackouts.isPending ? null : 0),
+    closures: closures.data?.length ?? (closures.isPending ? null : 0),
     packages: packages.data?.length ?? (packages.isPending ? null : 0),
     offers: offers.data?.length ?? (offers.isPending ? null : 0),
     categories:
@@ -205,6 +216,7 @@ export default function AdminCataloguePage() {
         </p>
         {activeTab === "equipment" ? <EquipmentPanel currency={currency} /> : null}
         {activeTab === "maintenance" ? <MaintenancePanel /> : null}
+        {activeTab === "closures" ? <ClosuresPanel /> : null}
         {activeTab === "packages" ? <PackagesPanel currency={currency} /> : null}
         {activeTab === "offers" ? <OffersPanel currency={currency} /> : null}
         {activeTab === "categories" ? <CategoriesPanel /> : null}

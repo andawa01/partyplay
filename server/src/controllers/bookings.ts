@@ -1,21 +1,30 @@
 import type { Request, Response } from "express";
 
 import { unauthorized } from "../lib/api-error";
-import { idParamsSchema } from "../schemas/common";
+import { idParamsSchema, idempotencyKeySchema } from "../schemas/common";
 import {
   adminBookingListQuerySchema,
   bookingCodeParamsSchema,
   createBookingSchema,
+  guestCancelSchema,
+  guestRescheduleSchema,
   quoteBookingSchema,
   updateBookingDetailsSchema,
   updateBookingStatusSchema,
   updateBookingTransportSchema,
 } from "../schemas/bookings";
 import * as bookings from "../services/bookings";
+import { IDEMPOTENCY_HEADER } from "../services/idempotency";
 
 export async function createBooking(req: Request, res: Response): Promise<void> {
   const input = createBookingSchema.parse(req.body);
-  res.status(201).json({ data: await bookings.createBookingRequest(input) });
+  const rawKey = req.get(IDEMPOTENCY_HEADER);
+  const idempotencyKey = rawKey === undefined ? undefined : idempotencyKeySchema.parse(rawKey);
+  const result = await bookings.createBookingRequest(
+    input,
+    idempotencyKey === undefined ? undefined : { key: idempotencyKey },
+  );
+  res.status(result.statusCode).json(result.body);
 }
 
 export async function quoteBooking(req: Request, res: Response): Promise<void> {
@@ -26,6 +35,18 @@ export async function quoteBooking(req: Request, res: Response): Promise<void> {
 export async function getBooking(req: Request, res: Response): Promise<void> {
   const { code } = bookingCodeParamsSchema.parse(req.params);
   res.json({ data: await bookings.getBookingByCode(code) });
+}
+
+export async function cancelBookingAsGuest(req: Request, res: Response): Promise<void> {
+  const { code } = bookingCodeParamsSchema.parse(req.params);
+  const input = guestCancelSchema.parse(req.body);
+  res.json({ data: await bookings.cancelBookingAsGuest(code, input) });
+}
+
+export async function rescheduleBookingAsGuest(req: Request, res: Response): Promise<void> {
+  const { code } = bookingCodeParamsSchema.parse(req.params);
+  const input = guestRescheduleSchema.parse(req.body);
+  res.json({ data: await bookings.rescheduleBookingAsGuest(code, input) });
 }
 
 // ---------------------------------------------------------------------------

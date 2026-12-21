@@ -7,6 +7,8 @@ import { packagePriceLabel } from "../../lib/packages";
 import { PackageImage } from "../packages/PackageImage";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { QuantityStepper } from "./QuantityStepper";
 
@@ -21,6 +23,10 @@ export function BookingItemsStep({
   onEquipmentQuantityChange,
   includedUnits,
   currency,
+  guestCount,
+  onGuestCountChange,
+  offerCode,
+  onOfferCodeChange,
 }: {
   packages: PartyPackage[];
   equipment: EquipmentSummary[];
@@ -32,8 +38,17 @@ export function BookingItemsStep({
   onEquipmentQuantityChange: (equipmentId: string, quantity: number) => void;
   includedUnits: Record<string, number>;
   currency: string;
+  guestCount: string;
+  onGuestCountChange: (value: string) => void;
+  offerCode: string;
+  onOfferCodeChange: (value: string) => void;
 }) {
   const selectedPackage = packages.find((pkg) => pkg.id === selectedPackageId);
+  const guestRange = selectedPackage
+    ? selectedPackage.maxQuantity === null
+      ? `at least ${selectedPackage.minQuantity}`
+      : `${selectedPackage.minQuantity}–${selectedPackage.maxQuantity}`
+    : "";
 
   return (
     <section
@@ -105,6 +120,45 @@ export function BookingItemsStep({
               </div>
             </div>
           ) : null}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {selectedPackage ? (
+            <div>
+              <Label htmlFor="booking-guests">Guests</Label>
+              <Input
+                id="booking-guests"
+                type="number"
+                inputMode="numeric"
+                min={selectedPackage.minQuantity}
+                max={selectedPackage.maxQuantity ?? undefined}
+                value={guestCount}
+                onChange={(event) => onGuestCountChange(event.target.value)}
+                placeholder={`${selectedPackage.minQuantity}`}
+                className="mt-1.5 h-11"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                This package is for {guestRange} guests.
+              </p>
+            </div>
+          ) : null}
+
+          <div>
+            <Label htmlFor="booking-offer-code">Promo code</Label>
+            <Input
+              id="booking-offer-code"
+              value={offerCode}
+              onChange={(event) => onOfferCodeChange(event.target.value.toUpperCase())}
+              placeholder="Optional"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={64}
+              className="mt-1.5 h-11 font-mono uppercase tracking-wider"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              A valid code is applied to the estimate automatically.
+            </p>
+          </div>
         </div>
 
         <div>

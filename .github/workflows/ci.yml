@@ -116,6 +116,15 @@ jobs:
           --to-schema-datamodel server/prisma/schema.prisma
           --exit-code
 
+      # The HTTP suites run against a seeded database (see vitest.config.ts) and the
+      # quote test depends on the seeded no-code offer being active. Migrations alone
+      # leave the offers table empty, so seed it exactly as a real deployment would.
+      # The password satisfies the seed's strong-password check; it only exists in CI.
+      - name: Seed the database
+        run: npm run db:seed --workspace server
+        env:
+          ADMIN_PASSWORD: "Ci-Seed-Password1"
+
       # The HTTP suite needs the real database. PARTYPLAY_REQUIRE_SMOKE_DB makes a
       # missing connection a failure here instead of reducing coverage silently. The
       # coverage floor is configured in server/vitest.config.ts.

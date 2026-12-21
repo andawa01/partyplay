@@ -3,8 +3,10 @@ import { Router } from "express";
 import * as blackouts from "../controllers/blackouts";
 import * as bookings from "../controllers/bookings";
 import * as categories from "../controllers/categories";
+import * as closures from "../controllers/closures";
 import * as dashboard from "../controllers/dashboard";
 import * as equipment from "../controllers/equipment";
+import * as mpesa from "../controllers/mpesa";
 import * as offers from "../controllers/offers";
 import * as packages from "../controllers/packages";
 import * as payments from "../controllers/payments";
@@ -15,8 +17,18 @@ import * as providers from "../controllers/transport-providers";
 import * as uploads from "../controllers/uploads";
 import { asyncHandler } from "../lib/async";
 import { requireAdmin, requireRole } from "../middleware/auth";
+import { createRateLimiter } from "../middleware/rate-limit";
 
 const router = Router();
+
+/** A stolen session still cannot hammer the admin API at full speed. */
+const adminRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  message: "Too many admin requests. Wait a few minutes and try again.",
+});
+
+router.use(adminRateLimiter);
 
 // One guard for the whole surface: no admin route can be reachable without a session,
 // and no future route can forget to add it.
@@ -75,15 +87,21 @@ router.post("/bookings/:id/availability", asyncHandler(bookings.checkBookingAvai
 
 router.post("/bookings/:id/payments", manager, asyncHandler(payments.createPayment));
 router.get("/bookings/:id/payments", manager, asyncHandler(payments.listPayments));
+router.post("/bookings/:id/payments/mpesa/stkpush", manager, asyncHandler(mpesa.stkPush));
 router.patch("/payments/:id", manager, asyncHandler(payments.updatePayment));
 router.delete("/payments/:id", manager, asyncHandler(payments.deletePayment));
 router.post("/payments/:id/refunds", manager, asyncHandler(payments.refundPayment));
+router.post("/payments/mpesa/simulate", manager, asyncHandler(mpesa.simulateCallback));
 
 router.get("/dashboard", asyncHandler(dashboard.getDashboard));
 
 // Reports include revenue, so they sit with payments rather than with the booking board.
 router.get("/reports", manager, asyncHandler(reports.getReport));
 router.get("/reports/export", manager, asyncHandler(reports.exportReport));
+
+router.get("/closures", asyncHandler(closures.listClosures));
+router.post("/closures", manager, asyncHandler(closures.createClosure));
+router.delete("/closures/:id", manager, asyncHandler(closures.deleteClosure));
 
 router.get("/settings", asyncHandler(site.getSettings));
 router.put("/settings", manager, asyncHandler(site.updateSettings));
