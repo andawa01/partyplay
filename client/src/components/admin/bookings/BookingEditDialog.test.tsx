@@ -114,8 +114,8 @@ describe("BookingEditDialog", () => {
         return jsonResponse(200, {
           data: {
             ...booking,
-            startDate: "2026-12-12",
-            endDate: "2026-12-13",
+            startDate: "2027-01-12",
+            endDate: "2027-01-13",
             totals: { ...booking.totals, totalAmount: "1600.00" },
             previousTotalAmount: "1400.00",
             totalChanged: true,
@@ -166,9 +166,9 @@ describe("BookingEditDialog", () => {
     expect(chairGroup.getByText("6")).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText(/First day/));
-    await user.type(screen.getByLabelText(/First day/), "2026-12-12");
+    await user.type(screen.getByLabelText(/First day/), "2027-01-12");
     await user.clear(screen.getByLabelText(/Last day/));
-    await user.type(screen.getByLabelText(/Last day/), "2026-12-13");
+    await user.type(screen.getByLabelText(/Last day/), "2027-01-13");
     await user.click(screen.getByRole("button", { name: "Increase Chair quantity" }));
     await user.type(screen.getByLabelText("Reason / note"), "Added one chair");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -183,8 +183,8 @@ describe("BookingEditDialog", () => {
     const patchCall = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
     const body = JSON.parse(String(patchCall?.[1]?.body)) as Record<string, unknown>;
     expect(body).toMatchObject({
-      startDate: "2026-12-12",
-      endDate: "2026-12-13",
+      startDate: "2027-01-12",
+      endDate: "2027-01-13",
       packages: [{ packageId: "pkg-1", quantity: 1 }],
       equipment: [{ equipmentId: "eq-1", quantity: 7 }],
       note: "Added one chair",

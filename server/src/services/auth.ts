@@ -328,11 +328,22 @@ export async function resetPassword(
   const now = new Date();
   const record = await db.passwordResetToken.findUnique({
     where: { tokenHash: hashResetToken(input.token) },
-    select: { id: true, adminId: true, expiresAt: true, usedAt: true },
+    select: {
+      id: true,
+      adminId: true,
+      expiresAt: true,
+      usedAt: true,
+      admin: { select: { password: true } },
+    },
   });
 
   if (!record || record.usedAt || record.expiresAt <= now) {
     throw badRequest("This reset link is invalid or has expired. Request a new one.");
+  }
+
+  // A reset must not leave the account on the same password it already had.
+  if (await bcrypt.compare(input.newPassword, record.admin.password)) {
+    throw badRequest("Choose a password different from your current one");
   }
 
   // Hash before opening the transaction so bcrypt does not hold a database lock.

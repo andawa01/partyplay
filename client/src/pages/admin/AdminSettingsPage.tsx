@@ -150,7 +150,7 @@ export default function AdminSettingsPage() {
             </span>
             <div className="min-w-0">
               <p className="truncate font-semibold text-slate-900">
-                {admin?.name?.trim() || "PartyPlay admin"}
+                {admin?.name?.trim() || "Bounciellepartyevents admin"}
               </p>
               <Badge variant="outline" className="mt-1">
                 {adminRoleLabel(admin?.role)}

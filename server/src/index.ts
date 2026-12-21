@@ -57,7 +57,7 @@ process.once("SIGINT", () => void shutdown("SIGINT"));
 ensureClient()
   .then(() => {
     server = createApp().listen(PORT, () => {
-      console.log(`PartyPlay API listening on http://localhost:${PORT}`);
+      console.log(`Bounciellepartyevents API listening on http://localhost:${PORT}`);
     });
   })
   .catch((error) => {

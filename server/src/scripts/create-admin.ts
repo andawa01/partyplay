@@ -13,7 +13,7 @@ function fail(message: string): never {
 async function main(): Promise<void> {
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
-  const name = process.env.ADMIN_NAME?.trim() || "PartyPlay Owner";
+  const name = process.env.ADMIN_NAME?.trim() || "Bounciellepartyevents Owner";
 
   if (!email) {
     fail("Set ADMIN_EMAIL in server/.env before running this script.");

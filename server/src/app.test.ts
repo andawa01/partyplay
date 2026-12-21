@@ -117,7 +117,7 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
     return {
       ...range,
       fulfilmentMethod: "COLLECTION",
-      pickupAddress: "PartyPlay store, Nairobi",
+      pickupAddress: "Bounciellepartyevents store, Nairobi",
       customer: { name: "Smoke Test", phone },
     };
   }
@@ -1047,6 +1047,13 @@ describe.skipIf(!smokeDbAvailable)("API smoke tests", () => {
       body: { token, newPassword },
     });
     expect(reused.status).toBe(400);
+
+    // A fresh link cannot set the account back to the password it already has.
+    const { token: samePasswordToken } = await issuePasswordResetToken(adminId);
+    const samePassword = await api("POST", "/api/auth/reset-password", {
+      body: { token: samePasswordToken, newPassword },
+    });
+    expect(samePassword.status).toBe(400);
 
     // The session issued before the reset carries the old session version.
     expect((await api("GET", "/api/admin/dashboard", { cookie })).status).toBe(401);

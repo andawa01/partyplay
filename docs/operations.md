@@ -32,12 +32,12 @@ Prerequisites:
 - A host with Docker and the Compose plugin.
 - DNS `A`/`AAAA` records for `DOMAIN` pointing at the host.
 - Inbound TCP `80` and `443` open. Caddy obtains and renews the TLS certificate.
-- Cloudinary and Resend credentials if those features are used.
+- Cloudinary and email credentials (Brevo key, or Resend) if those features are used.
 
 ```bash
 cp .env.production.example .env.production
 # Edit .env.production: DOMAIN, APP_ORIGIN, POSTGRES_PASSWORD, JWT_SECRET,
-# Cloudinary, Resend and owner account values.
+# Cloudinary, email (Brevo/Resend) and owner account values.
 
 docker compose --env-file .env.production -f docker-compose.prod.yml build
 docker compose --env-file .env.production -f docker-compose.prod.yml up -d

@@ -94,7 +94,7 @@ export default function AdminLoginPage() {
             <PartyPopper aria-hidden="true" className="size-5" />
           </span>
           <span className="text-2xl font-extrabold tracking-tight text-slate-900">
-            PartyPlay <span className="text-brand-700">Admin</span>
+            Bounciellepartyevents <span className="text-brand-700">Admin</span>
           </span>
         </Link>
 
@@ -108,7 +108,7 @@ export default function AdminLoginPage() {
               Welcome back
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              Sign in with the owner account to manage PartyPlay.
+              Sign in with the owner account to manage Bounciellepartyevents.
             </p>
           </div>
 
@@ -214,7 +214,7 @@ export default function AdminLoginPage() {
 
           <p className="mt-5 text-center text-xs text-slate-500">
             <Link to="/" className="font-medium text-brand-700 hover:underline">
-              Back to PartyPlay
+              Back to Bounciellepartyevents
             </Link>
           </p>
         </div>

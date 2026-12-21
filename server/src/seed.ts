@@ -77,7 +77,7 @@ async function main() {
     update: {},
     create: {
       email: "owner@partyplay.co.ke",
-      name: "PartyPlay Owner",
+      name: "Bounciellepartyevents Owner",
       password: adminPassword,
       role: "OWNER",
     },
@@ -90,7 +90,7 @@ async function main() {
     update: {},
     create: {
       adminId: admin.id,
-      businessName: "PartyPlay",
+      businessName: "Bounciellepartyevents",
       contactPhone: "0115299171",
       contactWhatsApp: "0115299171",
       contactEmail: "bounciellepartyevents254@gmail.com",

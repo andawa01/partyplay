@@ -442,7 +442,7 @@ export async function quoteBookingRequest(input: QuoteBookingInput) {
     currency: settings?.currency ?? "KES",
     ...serializePrice(price),
     notice:
-      "This is an estimate. Transport and any discount are confirmed by PartyPlay before the booking is final.",
+      "This is an estimate. Transport and any discount are confirmed by Bounciellepartyevents before the booking is final.",
   };
 }
 
@@ -779,7 +779,7 @@ function toPublicBooking(result: BookingCreationResult) {
     holdExpiresAt: expiresAt.toISOString(),
     ...serializePrice(price),
     notice:
-      "This is a booking request, not a confirmed booking. PartyPlay will contact you to confirm availability and delivery.",
+      "This is a booking request, not a confirmed booking. Bounciellepartyevents will contact you to confirm availability and delivery.",
   };
 }
 
@@ -1122,7 +1122,7 @@ export async function rescheduleBookingAsGuest(rawCode: string, input: GuestResc
 
 function bookingNotice(status: BookingStatus): string | null {
   if (status === "PENDING") {
-    return "This booking is still a request. PartyPlay will contact you to confirm availability and delivery.";
+    return "This booking is still a request. Bounciellepartyevents will contact you to confirm availability and delivery.";
   }
   if (status === "EXPIRED") {
     return "This request expired before it was confirmed. Please submit a new request.";

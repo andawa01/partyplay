@@ -20,7 +20,7 @@ const booking = {
   packages: [],
   equipment: [{ equipmentId: "equipment-1", quantity: 1 }],
   fulfilmentMethod: "COLLECTION",
-  pickupAddress: "PartyPlay shop, Nairobi",
+  pickupAddress: "Bounciellepartyevents shop, Nairobi",
 };
 
 describe("phone validation", () => {

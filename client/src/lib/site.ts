@@ -60,7 +60,7 @@ export interface BookingRulesInput {
  * header and footer render from this until real settings arrive.
  */
 export const SITE_FALLBACK: SiteSettings = {
-  businessName: "PartyPlay",
+  businessName: "Bounciellepartyevents",
   contactPhone: null,
   contactWhatsApp: null,
   contactEmail: null,

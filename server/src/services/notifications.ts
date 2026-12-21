@@ -35,7 +35,7 @@ type Business = {
 };
 
 const DEFAULT_BUSINESS: Business = {
-  businessName: "PartyPlay",
+  businessName: "Bounciellepartyevents",
   contactEmail: null,
   contactPhone: null,
 };

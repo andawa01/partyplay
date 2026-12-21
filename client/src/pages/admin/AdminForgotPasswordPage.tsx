@@ -78,9 +78,19 @@ export default function AdminForgotPasswordPage() {
               <p className="mt-2 text-xs leading-relaxed text-slate-500">
                 Check your spam folder if it does not arrive. Only the latest link will work.
               </p>
-              <Button asChild size="lg" className="mt-6 w-full">
-                <Link to="/admin/login">Back to sign in</Link>
-              </Button>
+              <div className="mt-6 space-y-3">
+                <Button asChild size="lg" className="w-full">
+                  <Link to="/admin/login">Back to sign in</Link>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => forgotPassword.reset()}
+                >
+                  Send another link
+                </Button>
+              </div>
             </div>
           ) : (
             <>
